@@ -1,0 +1,17 @@
+# Build arguments for the Steam Frame, on top of Helium's own (flags.gn of
+# imputnet/helium and flags.linux.gn of imputnet/helium-linux). A name that
+# is here too replaces Helium's line. build/build.sh puts them together.
+
+# The Frame's Iris driver is a stateful V4L2 decoder. Helium's Linux builds
+# decode with VA-API, which the Frame does not have.
+use_v4l2_codec = true
+use_vaapi = false
+use_av1_hw_decoder = true
+# From patches/0003. The Linux sysroot has no stateless AV1 request controls,
+# and Iris takes AV1 as a stateful AV01 stream.
+use_v4l2_stateless_av1_decoder = false
+
+# Helium builds with symbol_level=1 for the symbol archive of its releases.
+# None is made here, and without them the build tree is smaller and the link
+# needs less memory.
+symbol_level = 0
