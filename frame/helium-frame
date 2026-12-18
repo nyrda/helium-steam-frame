@@ -1,0 +1,70 @@
+#!/bin/bash
+# Starts Helium for the Steam Frame. frame/install.sh copies this to
+# ~/.local/bin/helium-frame, and the Steam library entry and the desktop
+# entry both run it. Arguments go to Helium, so `helium-frame URL` opens a
+# page. Adapted from the chromium-xr launcher of chromium-webxr-steam-frame
+# (BSD 3-Clause, see LICENSE in this directory).
+set -euo pipefail
+
+root=${HELIUM_FRAME_HOME:-$HOME/helium-frame}
+helium=$root/current/helium
+[[ -x "$helium" ]] || { echo "helium-frame: no build at $helium (run frame/install.sh)" >&2; exit 1; }
+
+# Steam preloads its in-game overlay (gameoverlayrenderer.so) into anything
+# it starts. It crashes in the zygote, the GPU process cannot start and the
+# browser quits with "GPU process isn't usable". Drop it and keep anything
+# else that was preloaded.
+if [[ -n "${LD_PRELOAD:-}" ]]; then
+  keep=()
+  # Split on spaces and colons only, like ld.so, with no glob expansion.
+  IFS=' :' read -r -d '' -a libs < <(printf '%s' "$LD_PRELOAD") || true
+  for lib in ${libs[@]+"${libs[@]}"}; do
+    [[ -z "$lib" || "$lib" == *gameoverlayrenderer.so ]] || keep+=("$lib")
+  done
+  if (( ${#keep[@]} )); then
+    LD_PRELOAD=${keep[0]}
+    for lib in "${keep[@]:1}"; do LD_PRELOAD+=":$lib"; done
+    export LD_PRELOAD
+  else
+    unset LD_PRELOAD
+  fi
+fi
+
+# The browser takes only the last --enable-features and --disable-features
+# it is given. Features named in the arguments are added to the launcher's
+# own instead of replacing them.
+#
+# OpenXR: the Linux OpenXR device (WebXR through SteamVR) is off by default.
+# AcceleratedVideoDecoder: the V4L2 decoder on the Frame's video chip.
+# Vulkan: decoded pictures stay on the GPU. VulkanFromANGLE stays off, it
+#   rejects the images WebGL imports from the decoder.
+# AudioVideoTracks: a VR viewer keeps the sound of a video it hides.
+enable=OpenXR,AcceleratedVideoDecoder,Vulkan,AudioVideoTracks
+disable=VulkanFromANGLE,DefaultANGLEVulkan
+args=()
+for arg in "$@"; do
+  case $arg in
+    --enable-features=*) enable+=,${arg#--enable-features=} ;;
+    --disable-features=*) disable+=,${arg#--disable-features=} ;;
+    *) args+=("$arg") ;;
+  esac
+done
+
+# Shown in helium://version, to tell this build from Helium's own.
+export CHROME_VERSION_EXTRA="Steam Frame $(basename "$(readlink -f "$root/current")")"
+
+# --ozone-platform=x11: gamescope's X display, where every app is a panel.
+# --password-store=basic: no keyring prompt that cannot be seen in the
+#   headset. Helium saves no passwords at all, but cookies in the profile
+#   are then encrypted with a fixed key and not one from a keyring.
+# No --no-first-run: Helium shows its onboarding as a tab on the first start,
+#   and there the user decides about Helium's services (filter list updates
+#   for the ad blocker among them).
+exec "$helium" \
+  --user-data-dir="${HELIUM_FRAME_PROFILE:-$HOME/.config/helium-frame}" \
+  --enable-features="$enable" \
+  --disable-features="$disable" \
+  --use-gl=angle --use-angle=vulkan \
+  --ozone-platform=x11 \
+  --no-default-browser-check --password-store=basic \
+  ${args[@]+"${args[@]}"}
