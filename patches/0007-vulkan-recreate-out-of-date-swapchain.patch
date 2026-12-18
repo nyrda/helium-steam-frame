@@ -1,0 +1,147 @@
+From: nyrda
+Subject: vulkan: recreate a swapchain that is out of date instead of losing the context
+
+On the Steam Frame every change of the headset's refresh rate makes gamescope
+set a larger X screen back to the size of its own output, and the window
+shrinks with it. The GPU process presents to a child window that it resizes
+only in VulkanSurfaceX11::Reshape(). A frame presented in between gets
+VK_ERROR_OUT_OF_DATE_KHR from gamescope's Vulkan layer. Chromium reported
+every error of a present as SWAP_FAILED, which marks the context lost and
+ends the GPU process. Pages then had no WebGL until the browser was started
+anew.
+
+Report an out of date swapchain as SWAP_NAK_RECREATE_BUFFERS, so the frame is
+drawn again in full, and make a new swapchain in
+SkiaOutputDeviceVulkan::BeginPaint() first. When the old swapchain still owns
+the window's surface (VK_ERROR_NATIVE_WINDOW_IN_USE_KHR), finish its cleanup
+and try once more.
+---
+diff --git a/components/viz/service/display_embedder/skia_output_device_vulkan.cc b/components/viz/service/display_embedder/skia_output_device_vulkan.cc
+index fa3432895a..19a7d2e147 100644
+--- a/components/viz/service/display_embedder/skia_output_device_vulkan.cc
++++ b/components/viz/service/display_embedder/skia_output_device_vulkan.cc
+@@ -187,6 +187,19 @@ SkSurface* SkiaOutputDeviceVulkan::BeginPaint(
+   DCHECK(vulkan_surface_);
+   DCHECK(!scoped_write_);
+ 
++  // The last swap found the swapchain out of date. If that is because of a new
++  // window size, Reshape() follows once the client knows about it. Until then,
++  // frames still have the old size.
++  if (vulkan_surface_->swap_chain()->state() == VK_ERROR_OUT_OF_DATE_KHR)
++      [[unlikely]] {
++    const auto image_info =
++        SkImageInfo::Make(gfx::SizeToSkISize(vulkan_surface_->image_size()),
++                          color_type_, kPremul_SkAlphaType, color_space_);
++    if (!RecreateSwapChain(image_info, vulkan_surface_->transform())) {
++      return nullptr;
++    }
++  }
++
+   gpu::VulkanSwapChain::ScopedWrite scoped_write(vulkan_surface_->swap_chain());
+   if (!scoped_write.success()) [[unlikely]] {
+     // Return nullptr, and then the caller will make context lost.
+diff --git a/gpu/vulkan/vulkan_surface.cc b/gpu/vulkan/vulkan_surface.cc
+index c56c02366b..7946607ca6 100644
+--- a/gpu/vulkan/vulkan_surface.cc
++++ b/gpu/vulkan/vulkan_surface.cc
+@@ -349,7 +349,7 @@ void VulkanSurface::PostSubBufferCompleted(
+     std::move(completion_callback).Run(result);
+ 
+   gfx::PresentationFeedback feedback;
+-  if (result == gfx::SwapResult::SWAP_FAILED) {
++  if (result != gfx::SwapResult::SWAP_ACK) {
+     feedback = gfx::PresentationFeedback::Failure();
+   } else {
+     DCHECK(vsync_provider_->SupportGetVSyncParametersIfAvailable());
+diff --git a/gpu/vulkan/vulkan_swap_chain.cc b/gpu/vulkan/vulkan_swap_chain.cc
+index 85adfa331c..7a82e34159 100644
+--- a/gpu/vulkan/vulkan_swap_chain.cc
++++ b/gpu/vulkan/vulkan_swap_chain.cc
+@@ -33,6 +33,15 @@ VkSemaphore CreateSemaphore(VkDevice vk_device) {
+   return vk_semaphore;
+ }
+ 
++// An out of date swapchain no longer matches its surface, e.g. because the
++// window has been resized. Only the swapchain has to be recreated for that. All
++// other errors are fatal.
++gfx::SwapResult ToFailedSwapResult(VkResult state) {
++  return state == VK_ERROR_OUT_OF_DATE_KHR
++             ? gfx::SwapResult::SWAP_NAK_RECREATE_BUFFERS
++             : gfx::SwapResult::SWAP_FAILED;
++}
++
+ }  // namespace
+ 
+ VulkanSwapChain::VulkanSwapChain(uint64_t acquire_next_image_timeout_ns)
+@@ -111,11 +120,11 @@ gfx::SwapResult VulkanSwapChain::PostSubBuffer(const gfx::Rect& rect) {
+   DCHECK(!has_pending_post_sub_buffer_);
+ 
+   if (!PresentBuffer(rect)) [[unlikely]] {
+-    return gfx::SwapResult::SWAP_FAILED;
++    return ToFailedSwapResult(state_);
+   }
+ 
+   if (!AcquireNextImage()) [[unlikely]] {
+-    return gfx::SwapResult::SWAP_FAILED;
++    return ToFailedSwapResult(state_);
+   }
+ 
+   return gfx::SwapResult::SWAP_ACK;
+@@ -133,7 +142,7 @@ void VulkanSwapChain::PostSubBufferAsync(
+   if (!PresentBuffer(rect)) [[unlikely]] {
+     base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+         FROM_HERE,
+-        base::BindOnce(std::move(callback), gfx::SwapResult::SWAP_FAILED));
++        base::BindOnce(std::move(callback), ToFailedSwapResult(state_)));
+     return;
+   }
+ 
+@@ -150,7 +159,7 @@ void VulkanSwapChain::PostSubBufferAsync(
+             DCHECK(self->has_pending_post_sub_buffer_);
+             auto swap_result = self->AcquireNextImage()
+                                    ? gfx::SwapResult::SWAP_ACK
+-                                   : gfx::SwapResult::SWAP_FAILED;
++                                   : ToFailedSwapResult(self->state_);
+             task_runner->PostTask(
+                 FROM_HERE, base::BindOnce(std::move(callback), swap_result));
+             self->has_pending_post_sub_buffer_ = false;
+@@ -209,6 +218,15 @@ bool VulkanSwapChain::InitializeSwapChain(
+   VkSwapchainKHR new_swap_chain = VK_NULL_HANDLE;
+   result = vkCreateSwapchainKHR(device, &swap_chain_create_info,
+                                 /*pAllocator=*/nullptr, &new_swap_chain);
++  if (result == VK_ERROR_NATIVE_WINDOW_IN_USE_KHR) [[unlikely]] {
++    // |old_swap_chain| only stands for the latest swapchain of the surface. An
++    // earlier one can still own the native window until its cleanup is done,
++    // e.g. with a Vulkan layer which switches between two native surfaces and
++    // has to drop |oldSwapchain| for that.
++    device_queue_->GetFenceHelper()->PerformImmediateCleanup();
++    result = vkCreateSwapchainKHR(device, &swap_chain_create_info,
++                                  /*pAllocator=*/nullptr, &new_swap_chain);
++  }
+ 
+   if (old_swap_chain) [[likely]] {
+     auto* fence_helper = device_queue_->GetFenceHelper();
+@@ -397,7 +415,10 @@ bool VulkanSwapChain::PresentBuffer(const gfx::Rect& rect) {
+   VkQueue queue = device_queue_->GetVulkanQueue();
+   auto result = vkQueuePresentKHR(queue, &present_info);
+   if (result != VK_SUCCESS && result != VK_SUBOPTIMAL_KHR) [[unlikely]] {
+-    LOG(DFATAL) << "vkQueuePresentKHR() failed: " << result;
++    VLOG_IF(1, result == VK_ERROR_OUT_OF_DATE_KHR)
++        << "vkQueuePresentKHR(): swapchain is out of date.";
++    LOG_IF(DFATAL, result != VK_ERROR_OUT_OF_DATE_KHR)
++        << "vkQueuePresentKHR() failed: " << result;
+     state_ = result;
+     return false;
+   }
+@@ -442,7 +463,10 @@ bool VulkanSwapChain::AcquireNextImage() {
+   }
+ 
+   if (result != VK_SUCCESS && result != VK_SUBOPTIMAL_KHR) [[unlikely]] {
+-    LOG(DFATAL) << "vkAcquireNextImageKHR() failed: " << result;
++    VLOG_IF(1, result == VK_ERROR_OUT_OF_DATE_KHR)
++        << "vkAcquireNextImageKHR(): swapchain is out of date.";
++    LOG_IF(DFATAL, result != VK_ERROR_OUT_OF_DATE_KHR)
++        << "vkAcquireNextImageKHR() failed: " << result;
+     vkDestroySemaphore(device, acquire_semaphore, /*pAllocator=*/nullptr);
+     vkDestroySemaphore(device, present_semaphore, /*pAllocator=*/nullptr);
+     state_ = result;

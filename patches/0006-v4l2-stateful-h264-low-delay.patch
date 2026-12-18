@@ -1,0 +1,85 @@
+From: nyrda
+Subject: v4l2: decode low-delay H.264 without waiting for the next frame
+
+The stateful decoder finds the end of an H.264 frame by the start of the next
+one. For WebRTC that delays every picture by one frame, and the last picture
+of a still scene is never shown.
+
+Pass the low_delay hint of the pipeline on to the decoder (it was dropped in
+VideoDecoderPipeline) and, when it is set, take every H.264 buffer for the
+whole frame that it is.
+---
+diff --git a/media/gpu/chromeos/video_decoder_pipeline.cc b/media/gpu/chromeos/video_decoder_pipeline.cc
+index 7452bce..bf608c0 100644
+--- a/media/gpu/chromeos/video_decoder_pipeline.cc
++++ b/media/gpu/chromeos/video_decoder_pipeline.cc
+@@ -777,7 +777,7 @@ void VideoDecoderPipeline::InitializeTask(const VideoDecoderConfig& config,
+ #endif
+ 
+   decoder_->Initialize(
+-      config, /* low_delay=*/false, cdm_context,
++      config, low_delay, cdm_context,
+       base::BindOnce(&VideoDecoderPipeline::OnInitializeDone,
+                      decoder_weak_this_, std::move(init_cb), cdm_context),
+       base::BindRepeating(&VideoDecoderPipeline::OnFrameDecoded,
+diff --git a/media/gpu/v4l2/v4l2_stateful_video_decoder.cc b/media/gpu/v4l2/v4l2_stateful_video_decoder.cc
+index 964e945..f229359 100644
+--- a/media/gpu/v4l2/v4l2_stateful_video_decoder.cc
++++ b/media/gpu/v4l2/v4l2_stateful_video_decoder.cc
+@@ -274,7 +274,7 @@ std::unique_ptr<VideoDecoderMixin> V4L2StatefulVideoDecoder::Create(
+ }
+ 
+ void V4L2StatefulVideoDecoder::Initialize(const VideoDecoderConfig& config,
+-                                          bool /*low_delay*/,
++                                          bool low_delay,
+                                           CdmContext* cdm_context,
+                                           InitCB init_cb,
+                                           const PipelineOutputCB& output_cb,
+@@ -448,10 +448,14 @@ void V4L2StatefulVideoDecoder::Initialize(const VideoDecoderConfig& config,
+   }
+ 
+   config_ = config;
++  low_delay_ = low_delay;
+   output_cb_ = std::move(output_cb);
+-  if (is_h264) {
+-    h264_frame_reassembler_ = std::make_unique<H264FrameReassembler>();
+-  }
++  // The end of a frame is only known from the start of the next one, so the
++  // reassembler holds a frame back until then. A |low_delay| client (WebRTC)
++  // hands over whole frames, and the next one may be a long time coming.
++  h264_frame_reassembler_ = is_h264 && !low_delay
++                                ? std::make_unique<H264FrameReassembler>()
++                                : nullptr;
+ 
+   std::move(init_cb).Run(DecoderStatus::Codes::kOk);
+ }
+@@ -463,7 +467,7 @@ void V4L2StatefulVideoDecoder::Decode(scoped_refptr<DecoderBuffer> buffer,
+   if (!IsInitialized()) {
+     DecoderStatus init_result;
+     Initialize(
+-        config_, /*low_delay=*/false, /*cdm_context=*/nullptr,
++        config_, low_delay_, /*cdm_context=*/nullptr,
+         base::BindOnce([](DecoderStatus* out, DecoderStatus in) { *out = in; },
+                        &init_result),
+         output_cb_,
+@@ -515,7 +519,7 @@ void V4L2StatefulVideoDecoder::Decode(scoped_refptr<DecoderBuffer> buffer,
+ 
+   PrintAndTraceQueueStates(FROM_HERE);
+ 
+-  if (VideoCodecProfileToVideoCodec(config_.profile()) == VideoCodec::kH264) {
++  if (h264_frame_reassembler_) {
+     auto processed_buffer_and_decode_cbs = h264_frame_reassembler_->Process(
+         std::move(buffer), std::move(decode_cb));
+     // If Process() returns nothing, then it swallowed its arguments and
+diff --git a/media/gpu/v4l2/v4l2_stateful_video_decoder.h b/media/gpu/v4l2/v4l2_stateful_video_decoder.h
+index 39554c4..fed1007 100644
+--- a/media/gpu/v4l2/v4l2_stateful_video_decoder.h
++++ b/media/gpu/v4l2/v4l2_stateful_video_decoder.h
+@@ -164,6 +164,7 @@ class MEDIA_GPU_EXPORT V4L2StatefulVideoDecoder : public VideoDecoderMixin {
+ 
+   // Bitstream information and other stuff collected during Initialize().
+   VideoDecoderConfig config_ GUARDED_BY_CONTEXT(sequence_checker_);
++  bool low_delay_ GUARDED_BY_CONTEXT(sequence_checker_) = false;
+   PipelineOutputCB output_cb_ GUARDED_BY_CONTEXT(sequence_checker_);
+   DecodeCB flush_cb_ GUARDED_BY_CONTEXT(sequence_checker_);
+   // Set to true when the driver identifies itself as a Mediatek 8173.

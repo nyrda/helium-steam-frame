@@ -1,0 +1,6 @@
+0002-v4l2-stateful-set-coded-size.patch
+0003-v4l2-stateful-av1-build.patch
+0004-v4l2-stateful-skip-empty-capture.patch
+0005-v4l2-stateful-resolution-change.patch
+0006-v4l2-stateful-h264-low-delay.patch
+0007-vulkan-recreate-out-of-date-swapchain.patch

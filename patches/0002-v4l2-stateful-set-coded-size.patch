@@ -1,0 +1,24 @@
+From: mmis1000
+Origin: https://github.com/mmis1000/chromium-webxr-steam-frame (commit 2d3616973df2)
+Subject: v4l2: pass the coded size to the stateful decoder's input queue
+
+Chromium configured the compressed input queue (OUTPUT in V4L2's terms) with
+a size of 0 x 0. The Steam Frame's Iris driver checks the size of the session
+before it allocates input buffers and refused them. Pass the coded size of
+the stream.
+---
+diff --git a/media/gpu/v4l2/v4l2_stateful_video_decoder.cc b/media/gpu/v4l2/v4l2_stateful_video_decoder.cc
+index e262ad22d9..5e5c7f3a90 100644
+--- a/media/gpu/v4l2/v4l2_stateful_video_decoder.cc
++++ b/media/gpu/v4l2/v4l2_stateful_video_decoder.cc
+@@ -392,8 +392,9 @@ void V4L2StatefulVideoDecoder::Initialize(const VideoDecoderConfig& config,
+   constexpr int kFullHDNumPixels = 1920 * 1080;
+   const size_t kInputBufferInMBs =
+       (config.coded_size().GetArea() <= kFullHDNumPixels) ? 2 : 4;
++  // Iris validates session dimensions before allocating input buffers.
+   const auto v4l2_format = OUTPUT_queue_->SetFormat(
+-      profile_as_v4l2_fourcc, gfx::Size(), kInputBufferInMBs * kMiB);
++      profile_as_v4l2_fourcc, config.coded_size(), kInputBufferInMBs * kMiB);
+   if (!v4l2_format) {
+     std::move(init_cb).Run(DecoderStatus::Codes::kFailedToCreateDecoder);
+     return;

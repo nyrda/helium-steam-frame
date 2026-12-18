@@ -1,0 +1,325 @@
+From: nyrda
+Subject: v4l2: keep the stateful decoder stopped at a change of the video size
+
+Without a flush, a buffer flagged LAST marks the end of the old size.
+Chromium took it for the end of a flush and answered with V4L2_DEC_CMD_START.
+Iris then went on decoding into the CAPTURE buffers of the old size until
+Chromium had made the new ones: garbled pictures, no pictures at all, or
+writes to memory that the kernel had to block (7 of 80 changes of size went
+wrong in a WebRTC stream, see docs/verification.md).
+
+Mark the change as soon as its event arrives, hand out the pictures that are
+left of the old size, and start the CAPTURE queue anew with the new format.
+START is sent at the end of a flush only.
+
+Also keep a single wait for the decoder's events at a time. One was queued
+for every Decode() and left behind, about 1 KB each, which grew the GPU
+process by 7.9 MB a minute at 120 pictures a second.
+---
+diff --git a/media/gpu/v4l2/v4l2_stateful_video_decoder.cc b/media/gpu/v4l2/v4l2_stateful_video_decoder.cc
+index f393bb5..fd8809a 100644
+--- a/media/gpu/v4l2/v4l2_stateful_video_decoder.cc
++++ b/media/gpu/v4l2/v4l2_stateful_video_decoder.cc
+@@ -56,13 +56,16 @@ void* Mmap(int fd,
+ // |wake_event|; then if it's of the type POLLIN (meaning there's data) or
+ // POLLPRI (meaning a resolution change event) and from |device_fd|, this
+ // function calls |dequeue_callback| or |resolution_change_callback|,
+-// respectively. Since it blocks, it needs to work on its own
++// respectively, and |no_event_callback| in any other case: always exactly one
++// of them. If there are both, the resolution change goes first and its callback
++// is the one that looks for data. Since it blocks, it needs to work on its own
+ // SingleThreadTaskRunner, in this case |event_task_runner_|.
+ // TODO(mcasas): Add an error callback too.
+ void WaitOnceForEvents(int device_fd,
+                        int wake_event,
+                        base::OnceClosure dequeue_callback,
+-                       base::OnceClosure resolution_change_callback) {
++                       base::OnceClosure resolution_change_callback,
++                       base::OnceClosure no_event_callback) {
+   VLOGF(5) << "Going to poll()";
+ 
+   // POLLERR, POLLHUP, or POLLNVAL are always return-able and anyway ignored
+@@ -74,6 +77,7 @@ void WaitOnceForEvents(int device_fd,
+   if (HANDLE_EINTR(poll(pollfds, std::size(pollfds), kInfiniteTimeout)) <
+       kIoctlOk) {
+     PLOG(ERROR) << "Poll()ing for events failed";
++    std::move(no_event_callback).Run();
+     return;
+   }
+ 
+@@ -82,14 +86,11 @@ void WaitOnceForEvents(int device_fd,
+   // At least Qualcomm Venus likes to bundle events.
+   const auto pollin_or_pollpri_event = events_from_device & (POLLIN | POLLPRI);
+   if (pollin_or_pollpri_event) {
+-    // "POLLIN There is data to read."
+-    //  https://man7.org/linux/man-pages/man2/poll.2.html
+-    if (events_from_device & POLLIN) {
+-      std::move(dequeue_callback).Run();
+-    }
+     // "If an event occurred (see ioctl VIDIOC_DQEVENT) then POLLPRI will be set
+     //  in the revents field and poll() will return."
+     // https://www.kernel.org/doc/html/v5.15/userspace-api/media/v4l/func-poll.html
++    // The decoder must know of the resolution change before it dequeues the
++    // CAPTURE buffer marked LAST that ends the old resolution.
+     if (events_from_device & POLLPRI) {
+       VLOGF(2) << "Resolution change event";
+ 
+@@ -97,6 +98,7 @@ void WaitOnceForEvents(int device_fd,
+       struct v4l2_event event = {};
+       if (HandledIoctl(device_fd, VIDIOC_DQEVENT, &event) != kIoctlOk) {
+         PLOG(ERROR) << "Failed dequeing an event";
++        std::move(no_event_callback).Run();
+         return;
+       }
+       // If we get an event, it must be an V4L2_EVENT_SOURCE_CHANGE since it's
+@@ -106,12 +108,17 @@ void WaitOnceForEvents(int device_fd,
+       DCHECK(event.u.src_change.changes & V4L2_EVENT_SRC_CH_RESOLUTION);
+ 
+       std::move(resolution_change_callback).Run();
++      return;
+     }
++    // "POLLIN There is data to read."
++    //  https://man7.org/linux/man-pages/man2/poll.2.html
++    std::move(dequeue_callback).Run();
+     return;
+   }
+   if (other_events & POLLIN) {
+     // Somebody woke us up because they didn't want us waiting on |device_fd|.
+     // Do nothing.
++    std::move(no_event_callback).Run();
+     return;
+   }
+ 
+@@ -122,6 +129,7 @@ void WaitOnceForEvents(int device_fd,
+         (other_events & (POLLERR | POLLHUP | POLLNVAL)));
+   VLOG(2) << "Unhandled |events_from_device|: 0x" << std::hex
+           << events_from_device << ", or |other_events|: 0x" << other_events;
++  std::move(no_event_callback).Run();
+ }
+ 
+ // Lifted from the similarly named method in platform/drm-tests [1].
+@@ -362,6 +370,9 @@ void V4L2StatefulVideoDecoder::Initialize(const VideoDecoderConfig& config,
+     weak_ptr_factory_for_CAPTURE_availability_.InvalidateWeakPtrs();
+     cancelable_task_tracker_.TryCancelAll();
+     encoding_timestamps_.clear();
++    // The callbacks that would end these were just dropped.
++    resolution_change_pending_ = false;
++    is_waiting_for_events_ = false;
+ 
+     if (OUTPUT_queue_ && !OUTPUT_queue_->Streamoff()) {
+       LOG(ERROR) << "Failed to stop (VIDIOC_STREAMOFF) |OUTPUT_queue_|.";
+@@ -582,6 +593,8 @@ void V4L2StatefulVideoDecoder::Reset(base::OnceClosure closure) {
+     std::move(media_decode_cb).Run(DecoderStatus::Codes::kAborted);
+   }
+ 
++  resolution_change_pending_ = false;
++  is_waiting_for_events_ = false;
+   OUTPUT_queue_.reset();
+   CAPTURE_queue_.reset();
+   device_fd_.reset();
+@@ -693,6 +706,19 @@ bool V4L2StatefulVideoDecoder::InitializeCAPTUREQueue() {
+   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+   DCHECK(IsInitialized()) << "V4L2StatefulVideoDecoder must be Initialize()d";
+ 
++  resolution_change_pending_ = false;
++  // Stop and free the CAPTURE queue of the old resolution before the new one
++  // talks to the driver (its constructor already issues a VIDIOC_REQBUFS).
++  if (CAPTURE_queue_) {
++    if (!CAPTURE_queue_->Streamoff()) {
++      LOG(ERROR) << "Failed to stop (VIDIOC_STREAMOFF) |CAPTURE_queue_|.";
++    }
++    if (!CAPTURE_queue_->DeallocateBuffers()) {
++      LOG(ERROR) << "Failed to deallocate |CAPTURE_queue_| buffers.";
++    }
++    CAPTURE_queue_.reset();
++  }
++
+   CAPTURE_queue_ = base::MakeRefCounted<V4L2Queue>(
+       V4L2Queue::PassKey::Get(),
+       base::BindRepeating(&HandledIoctl, device_fd_.get()),
+@@ -883,23 +909,29 @@ size_t V4L2StatefulVideoDecoder::GetNumberOfReferenceFrames() {
+ void V4L2StatefulVideoDecoder::RearmCAPTUREQueueMonitoring() {
+   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+ 
+-  auto dequeue_callback = base::BindPostTaskToCurrentDefault(base::BindOnce(
+-      &V4L2StatefulVideoDecoder::TryAndDequeueCAPTUREQueueBuffers,
+-      weak_ptr_factory_for_events_.GetWeakPtr()));
++  // One wait at a time is enough. This is called for every Decode() and again
++  // for every dequeue, so one wait for each call would let them pile up in
++  // |event_task_runner_| for as long as the stream lasts.
++  if (is_waiting_for_events_) {
++    rearm_after_wait_ = true;
++    return;
++  }
++  is_waiting_for_events_ = true;
++  rearm_after_wait_ = false;
++
++  auto dequeue_callback = base::BindPostTaskToCurrentDefault(
++      base::BindOnce(&V4L2StatefulVideoDecoder::OnCAPTUREBuffersAvailable,
++                     weak_ptr_factory_for_events_.GetWeakPtr()));
+   // |client_| needs to be told of a hypothetical resolution change (to wait for
+   // frames in flight etc). Once that's done they will ping us via
+-  // ApplyResolutionChange(). We use a trampoline lambda to make sure
+-  // |weak_ptr_factory_for_events_|'s pointers have not been invalidated (e.g.
+-  // by a Reset()).
+-  auto resolution_change_callback =
+-      base::BindPostTaskToCurrentDefault(base::BindOnce(
+-          [](base::WeakPtr<VideoDecoderMixin::Client> client,
+-             base::WeakPtr<V4L2StatefulVideoDecoder> weak_this) {
+-            if (weak_this && client) {
+-              client->PrepareChangeResolution();
+-            }
+-          },
+-          client_, weak_ptr_factory_for_events_.GetWeakPtr()));
++  // ApplyResolutionChange(). Nothing runs if |weak_ptr_factory_for_events_|'s
++  // pointers have been invalidated (e.g. by a Reset()).
++  auto resolution_change_callback = base::BindPostTaskToCurrentDefault(
++      base::BindOnce(&V4L2StatefulVideoDecoder::OnResolutionChangeEvent,
++                     weak_ptr_factory_for_events_.GetWeakPtr()));
++  auto no_event_callback = base::BindPostTaskToCurrentDefault(
++      base::BindOnce(&V4L2StatefulVideoDecoder::OnNoEvent,
++                     weak_ptr_factory_for_events_.GetWeakPtr()));
+ 
+   // Here we launch a single "wait for a |CAPTURE_queue_| event" monitoring
+   // Task (via an infinite-wait POSIX poll()). It lives on a background
+@@ -923,7 +955,41 @@ void V4L2StatefulVideoDecoder::RearmCAPTUREQueueMonitoring() {
+       event_task_runner_.get(), FROM_HERE,
+       base::BindOnce(&WaitOnceForEvents, device_fd_.get(), wake_event_.get(),
+                      std::move(dequeue_callback),
+-                     std::move(resolution_change_callback)));
++                     std::move(resolution_change_callback),
++                     std::move(no_event_callback)));
++}
++
++void V4L2StatefulVideoDecoder::OnCAPTUREBuffersAvailable() {
++  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
++
++  is_waiting_for_events_ = false;
++  TryAndDequeueCAPTUREQueueBuffers();
++}
++
++void V4L2StatefulVideoDecoder::OnNoEvent() {
++  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
++
++  is_waiting_for_events_ = false;
++  // The wait might have ended for want of work that has come since.
++  if (rearm_after_wait_) {
++    RearmCAPTUREQueueMonitoring();
++  }
++}
++
++void V4L2StatefulVideoDecoder::OnResolutionChangeEvent() {
++  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
++
++  is_waiting_for_events_ = false;
++  resolution_change_pending_ = true;
++  // Hand out what is left of the old resolution first: |CAPTURE_queue_| might
++  // be replaced before PrepareChangeResolution() returns. There is none yet at
++  // the first configuration event.
++  if (CAPTURE_queue_) {
++    TryAndDequeueCAPTUREQueueBuffers();
++  }
++  if (client_) {
++    client_->PrepareChangeResolution();
++  }
+ }
+ 
+ void V4L2StatefulVideoDecoder::TryAndDequeueCAPTUREQueueBuffers() {
+@@ -952,8 +1018,9 @@ void V4L2StatefulVideoDecoder::TryAndDequeueCAPTUREQueueBuffers() {
+       encoding_timestamps_.erase(flat_timespec);
+     }
+ 
+-    // A buffer marked "last" indicates the end of a flush. Note that, according
+-    // to spec, this buffer may or may not have zero |bytesused|.
++    // A buffer marked "last" indicates the end of a flush, or the end of the
++    // old resolution at a dynamic resolution change. Note that, according to
++    // spec, this buffer may or may not have zero |bytesused|.
+     // https://www.kernel.org/doc/html/v5.15/userspace-api/media/v4l/dev-decoder.html#drain
+     if (dequeued_buffer->IsLast()) {
+       VLOGF(3) << "Buffer marked LAST in |CAPTURE_queue_|";
+@@ -963,6 +1030,22 @@ void V4L2StatefulVideoDecoder::TryAndDequeueCAPTUREQueueBuffers() {
+         LOG(ERROR) << "Failed to drain resources from |OUTPUT_queue_|.";
+       }
+ 
++      // The LAST buffer of a dynamic resolution change: the decoder stays
++      // stopped until InitializeCAPTUREQueue() restarts |CAPTURE_queue_| with
++      // the new format and buffers. A START command here would resume it with
++      // the old ones (seen on Qualcomm iris: the pictures of the new size
++      // written with the old stride, and writes outside the buffers).
++      // https://www.kernel.org/doc/html/v5.15/userspace-api/media/v4l/dev-decoder.html#dynamic-resolution-change
++      // Without a flush there is no other reason for a LAST buffer, so this
++      // also holds when the buffer got here ahead of the event.
++      if (resolution_change_pending_ || !flush_cb_) {
++        VLOGF(2) << "LAST buffer of a resolution change, not restarting";
++        if (!resolution_change_pending_) {
++          RearmCAPTUREQueueMonitoring();
++        }
++        return;
++      }
++
+       // According to the spec, decoding can be restarted either sending a
+       // "V4L2_DEC_CMD_START - the decoder will not be reset and will resume
+       //  operation normally, with all the state from before the drain," or
+@@ -973,6 +1056,7 @@ void V4L2StatefulVideoDecoder::TryAndDequeueCAPTUREQueueBuffers() {
+         VLOGF(3) << "Failed to resume decoding after flush";
+         // TODO(mcasas): Handle this error.
+       }
++      RearmCAPTUREQueueMonitoring();
+       // In some cases we still have enqueued work in |OUTPUT_queue_| after
+       // seeing the LAST buffer. This happens at least when there's a pending
+       // resolution change (see vp80-03-segmentation-1436.ivf), that according
+@@ -1055,6 +1139,12 @@ void V4L2StatefulVideoDecoder::TryAndDequeueCAPTUREQueueBuffers() {
+   LOG_IF(ERROR, !success) << "Failed dequeueing from |CAPTURE_queue_|";
+   // Not an error if |dequeued_buffer| is empty, it's just an empty queue.
+ 
++  if (resolution_change_pending_) {
++    // Nothing more is wanted from this |CAPTURE_queue_|. Its successor is
++    // filled and monitored by InitializeCAPTUREQueue().
++    return;
++  }
++
+   // There might be available resources for |CAPTURE_queue_| from previous
+   // cycles; try and make them available for the driver.
+   TryAndEnqueueCAPTUREQueueBuffers();
+diff --git a/media/gpu/v4l2/v4l2_stateful_video_decoder.h b/media/gpu/v4l2/v4l2_stateful_video_decoder.h
+index 7eed560..39554c4 100644
+--- a/media/gpu/v4l2/v4l2_stateful_video_decoder.h
++++ b/media/gpu/v4l2/v4l2_stateful_video_decoder.h
+@@ -101,9 +101,15 @@ class MEDIA_GPU_EXPORT V4L2StatefulVideoDecoder : public VideoDecoderMixin {
+   size_t GetNumberOfReferenceFrames();
+ 
+   // Convenience method to PostTask a wait for a |CAPTURE_queue_| event with
+-  // callbacks pointing to TryAndDequeueCAPTUREQueueBuffers() (for data
+-  // available) and InitializeCAPTUREQueue() (for re/configuration events).
++  // callbacks pointing to OnCAPTUREBuffersAvailable() (for data available),
++  // OnResolutionChangeEvent() (for re/configuration events) and OnNoEvent().
++  // Does nothing while there is such a wait already.
+   void RearmCAPTUREQueueMonitoring();
++  void OnCAPTUREBuffersAvailable();
++  void OnNoEvent();
++  // Called upon a V4L2_EVENT_SOURCE_CHANGE. Tells |client_|, which answers with
++  // ApplyResolutionChange().
++  void OnResolutionChangeEvent();
+   // Dequeues all the available |CAPTURE_queue_| buffers and sends their
+   // associated VideoFrames to |output_cb_|. If all goes well, it will
+   // RearmCAPTUREQueueMonitoring().
+@@ -163,6 +169,19 @@ class MEDIA_GPU_EXPORT V4L2StatefulVideoDecoder : public VideoDecoderMixin {
+   // Set to true when the driver identifies itself as a Mediatek 8173.
+   bool is_mtk8173_ GUARDED_BY_CONTEXT(sequence_checker_) = false;
+ 
++  // Set when a V4L2_EVENT_SOURCE_CHANGE has been seen and cleared once
++  // InitializeCAPTUREQueue() has set |CAPTURE_queue_| up again. While set, the
++  // CAPTURE buffer marked LAST ends the pictures of the old resolution, not a
++  // flush: decoding resumes through the STREAMOFF/STREAMON of the new
++  // |CAPTURE_queue_|, never through V4L2_DEC_CMD_START, which would let the
++  // driver go on with the old CAPTURE format and buffers.
++  bool resolution_change_pending_ GUARDED_BY_CONTEXT(sequence_checker_) = false;
++
++  // True from RearmCAPTUREQueueMonitoring() until one of its callbacks runs.
++  bool is_waiting_for_events_ GUARDED_BY_CONTEXT(sequence_checker_) = false;
++  // True if RearmCAPTUREQueueMonitoring() was called meanwhile.
++  bool rearm_after_wait_ GUARDED_BY_CONTEXT(sequence_checker_) = false;
++
+   // Used only on V4L2_MEMORY_MMAP queues (e.g. Hana MT8173) to grab the visible
+   // rectangle upon |CAPTURE_queue_| configuration in InitializeCAPTUREQueue().
+   gfx::Rect visible_rect_;
