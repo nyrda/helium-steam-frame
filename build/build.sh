@@ -49,6 +49,20 @@ helium() {
   setup_environment
 }
 
+# git apply on the tree: a patch goes in whole or not at all, after a check,
+# and without fuzz. The tree lies inside the helium-linux checkout, where git
+# apply would skip every path outside build/src and pass any check, so git
+# must not look for a repository above the tree. GNU patch is not used: it
+# takes a hunk with less context after than before for one at the end of the
+# file, and patches/0003 has such a hunk.
+tree_git() {
+  ( cd "$_src_dir" &&
+    GIT_CEILING_DIRECTORIES=$(dirname "$_src_dir") &&
+    export GIT_CEILING_DIRECTORIES &&
+    git apply --check "$@" &&
+    git apply "$@" )
+}
+
 # Our series on top of Helium's. A copy of every applied patch is kept beside
 # the tree. When the series differs from the copies, the copies are taken out
 # again in reverse order and the series is applied anew.
@@ -70,7 +84,7 @@ frame_patches() {
 
   local i
   for (( i = ${#old[@]} - 1; i >= 0; i-- )); do
-    patch -d "$_src_dir" -p1 -R -F0 -s --no-backup-if-mismatch -i "$applied/${old[i]}"
+    tree_git -R "$applied/${old[i]}"
     rm "$applied/${old[i]}"
     if (( i > 0 )); then printf '%s\n' "${old[@]:0:i}" > "$applied/series"; else : > "$applied/series"; fi
     stage "patches: took out ${old[i]}"
@@ -79,7 +93,7 @@ frame_patches() {
   mkdir -p "$applied"
   : > "$applied/series"
   for name in "${series[@]}"; do
-    patch -d "$_src_dir" -p1 -N -F0 -s --no-backup-if-mismatch -i "$REPO/patches/$name"
+    tree_git "$REPO/patches/$name"
     cp "$REPO/patches/$name" "$applied/$name"
     echo "$name" >> "$applied/series"
     stage "patches: applied $name"
