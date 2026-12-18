@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>video</title>
+<video id="v" muted loop playsinline style="width:100%"></video>
+<script>
+// video.html?src=FILE plays FILE muted in a loop. window.quality() says
+// how many pictures were decoded and dropped.
+const v = document.getElementById('v');
+v.src = new URLSearchParams(location.search).get('src');
+v.play();
+window.quality = () => {
+  const q = v.getVideoPlaybackQuality();
+  return {time: v.currentTime, width: v.videoWidth, height: v.videoHeight,
+          total: q.totalVideoFrames, dropped: q.droppedVideoFrames};
+};
+</script>

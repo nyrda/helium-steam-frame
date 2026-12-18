@@ -1,0 +1,105 @@
+# Building
+
+The build is Helium's own build flow for linux arm64, from
+[imputnet/helium-linux](https://github.com/imputnet/helium-linux) at the
+release in `helium-linux.version`, with `patches/series` applied on top and
+the arguments of `build/flags.frame.gn` added to Helium's. Helium's flow
+cross-compiles on x86-64 as an official build with ThinLTO and the PGO
+profile Helium's own arm64 releases are optimised with. Nothing of that is
+changed here.
+
+## Requirements
+
+An x86-64 Linux machine with git and rootless podman, about 80 GB of free
+disk and a few hours. 16 threads and 31 GB of memory were enough on forge.
+`build/container/run.sh` builds an image from Helium's own
+`docker/build.Dockerfile` (Debian trixie) of the pinned release and runs
+`build/build.sh` in it. The host needs nothing else, which is how it runs on
+NixOS.
+
+## Running it
+
+```sh
+mkdir -p ~/helium-frame
+systemd-run --user --unit=helium-frame -p Nice=15 \
+  bash -c 'build/container/run.sh >> ~/helium-frame/build.log 2>&1'
+```
+
+Run it from the repository. The niced unit keeps the machine usable for
+other work. Milestones go to `~/helium-frame/stage`, everything to the log.
+Running it again goes on where it stopped.
+
+`build/build.sh` runs three steps, `prepare build package`
+(`HELIUM_FRAME_STEPS` picks some of them):
+
+- **prepare** fetches helium-linux and its helium-chromium submodule
+  (`build/fetch-helium.sh`), downloads and unpacks the Chromium tarball,
+  applies Helium's patches, its domain and name substitution, then our
+  series, fetches Helium's PGO profile and runs `gn gen`. It logs what gn
+  made of the five arguments that matter for the Frame (`enable_openxr`,
+  `use_v4l2_codec`, `use_vaapi`, `use_av1_hw_decoder`,
+  `use_v4l2_stateless_av1_decoder`).
+- **build** compiles the `chrome` target with Helium's siso and stops when
+  less than 12 GB of disk are left.
+- **package** puts the files of Helium's own archive (without chromedriver)
+  into `~/helium-frame/helium-frame-arm64.tar.xz`, strips them and adds
+  `FRAME-BUILD`: the releases, the commit of this recipe, the time of the
+  build, the hashes of the patches and the whole `args.gn`.
+
+After a build, check that the archive is new before using it. A link killed
+for lack of memory leaves the old binary in place.
+`build/upkeep.sh keep ~/helium-frame/helium-frame-arm64.tar.xz` does that
+check among others and keeps the archive in `~/helium-frame/builds`.
+
+## The series
+
+`patches/series` lists our patches in order. Each one is a single file with
+a description at the top. The first three are by mmis1000, from
+[chromium-webxr-steam-frame](https://github.com/mmis1000/chromium-webxr-steam-frame),
+and name the commit they come from.
+
+`build/build.sh` applies them with `git apply`, each one checked first, so
+that a patch goes in whole or not at all and never with fuzz. It keeps a
+copy of every applied patch beside the tree. When the series changes it takes
+the old copies out again in reverse order and applies the new series, so a
+change of a patch needs no new tree and only a short rebuild.
+
+`build/check-patches.py [RELEASE]` checks in seconds, without a tree, that
+the series applies to a Helium release: it downloads the files the series
+changes at that release's Chromium tag, applies Helium's own patches and
+domain substitution to them and then our series. It names the patches of
+Helium that touch the same files. For 0.23.4.1 there are none, and two of
+the files are in Helium's domain substitution (no line of ours is affected).
+
+## Moving to a new Helium release by hand
+
+The nightly upkeep does this by itself (see `docs/upkeep.md`). By hand:
+
+1. `build/check-patches.py NEW_RELEASE`. If a patch fails, port it first: the
+   description says what it does, `git apply --reject` in a scratch tree from
+   the check shows where.
+2. Write the release to `helium-linux.version` and commit.
+3. Remove the old tree. Helium's patches cannot be taken out of a tree, so
+   `build/fetch-helium.sh` refuses to move a prepared tree to another
+   release:
+
+   ```sh
+   rm -rf ~/helium-frame/helium-linux/build/{src,download_cache,frame-patches,namesubs.tar}
+   ```
+
+   Keep the last archive (in `~/helium-frame/builds`) until the new one has
+   been tried.
+4. Build as above, then keep it and install it on the headset.
+
+## Disk
+
+The first build of 0.23.4.1 used these on forge (see `docs/verification.md`
+for the times):
+
+| | Size |
+|---|---|
+| Chromium tarball in `download_cache` | 3.9 GB |
+| Unpacked and patched tree | 16 GB |
+| Tree with the finished build | see `docs/verification.md` |
+| Build image | about 2 GB |
+| Archive | see `docs/verification.md` |

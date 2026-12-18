@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>xr</title>
+<canvas id="c"></canvas>
+<script>
+// window.enter(seconds) starts an immersive-vr session, clears both eyes to
+// a dark grey every frame for SECONDS, ends the session and resolves to
+// what it saw: frames, their times and the views of the last pose.
+window.enter = async (seconds) => {
+  window.xrState = 'requesting';
+  const gl = document.getElementById('c').getContext('webgl2', {xrCompatible: true});
+  const session = window.xrSession = await navigator.xr.requestSession('immersive-vr');
+  window.xrState = 'session started';
+  window.xrFrames = 0;
+  session.updateRenderState({baseLayer: new XRWebGLLayer(session, gl)});
+  const space = await session.requestReferenceSpace('local');
+  const times = [];
+  let views = 0, size = null;
+  await new Promise(done => {
+    const t0 = performance.now();
+    const frame = (t, xrFrame) => {
+      const layer = session.renderState.baseLayer;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, layer.framebuffer);
+      gl.clearColor(0.1, 0.1, 0.1, 1);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      const pose = xrFrame.getViewerPose(space);
+      if (pose) { views = pose.views.length; size = [layer.framebufferWidth, layer.framebufferHeight]; }
+      times.push(t);
+      window.xrFrames = times.length;
+      if (performance.now() - t0 < seconds * 1000) session.requestAnimationFrame(frame); else done();
+    };
+    session.requestAnimationFrame(frame);
+  });
+  await session.end();
+  const d = times.slice(1).map((t, i) => t - times[i]).sort((a, b) => a - b);
+  return {frames: times.length, views, framebuffer: size,
+          medianMs: d[Math.floor(d.length / 2)], p95Ms: d[Math.floor(d.length * 0.95)],
+          blend: session.environmentBlendMode};
+};
+</script>

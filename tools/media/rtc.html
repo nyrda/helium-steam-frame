@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>rtc</title>
+<style>body { margin: 0; background: #222; } video { width: 100%; }</style>
+<video id="v" muted autoplay playsinline></video>
+<script>
+// A WebRTC stream from this page to itself, for the decoder checks on the
+// headset. A canvas is drawn, encoded by the browser in software, sent over
+// a loopback connection and decoded, on the Frame by its video chip.
+//
+// Every picture is a grid of 16 x 9 blocks. Eight rows have colours from a
+// fixed palette, shifted by one for every picture. The ninth row holds the
+// time it was drawn, in 16 black or white blocks. Each picture the video
+// shows is drawn small and read back: a picture whose blocks do not fit one
+// shift of the pattern is garbled, and the time row gives how long it took
+// from the canvas to the screen.
+//
+// window.run({codec, seconds, fps, sizes, every}) runs it and resolves to
+// what it saw. The decoder's name is in the statistics only when the page
+// may use the camera (grant videoCapture through DevTools, nothing is
+// captured). Helium lets WebRTC use the default interface only, which on
+// loopback gives no candidates: the test profile needs the preference
+// webrtc.ip_handling_policy = "default". codec: 'H264', 'VP9' or 'AV1'. sizes: [[w, h], ...], changed
+// every `every` seconds in turn (one size means no change).
+
+const palette = [[230, 40, 40], [40, 200, 40], [40, 80, 230], [230, 220, 40], [220, 40, 220], [40, 220, 220]];
+const COLS = 16, ROWS = 9;
+
+function draw(ctx, w, h, k, t) {
+  const bw = w / COLS, bh = h / ROWS;
+  for (let r = 0; r < ROWS - 1; r++) {
+    for (let c = 0; c < COLS; c++) {
+      const [R, G, B] = palette[(r + c + k) % palette.length];
+      ctx.fillStyle = `rgb(${R},${G},${B})`;
+      ctx.fillRect(Math.floor(c * bw), Math.floor(r * bh), Math.ceil(bw), Math.ceil(bh));
+    }
+  }
+  for (let c = 0; c < COLS; c++) {
+    ctx.fillStyle = (t >> (COLS - 1 - c)) & 1 ? '#fff' : '#000';
+    ctx.fillRect(Math.floor(c * bw), Math.floor((ROWS - 1) * bh), Math.ceil(bw), Math.ceil(bh));
+  }
+}
+
+// Reads a shown picture: is it the pattern, and when was it drawn?
+function read(px) {
+  const at = (c, r) => { const i = ((r * 4 + 2) * COLS * 4 + c * 4 + 2) * 4; return [px[i], px[i + 1], px[i + 2]]; };
+  const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+  const nearest = (p) => { let best = 0; palette.forEach((q, i) => { if (dist(p, q) < dist(p, palette[best])) best = i; }); return best; };
+  const k = (nearest(at(0, 0)) + palette.length) % palette.length;
+  let wrong = 0;
+  for (let r = 0; r < ROWS - 1; r++) {
+    for (let c = 0; c < COLS; c++) {
+      if (dist(at(c, r), palette[(r + c + k) % palette.length]) > 90) wrong++;
+    }
+  }
+  let t = 0, unclear = 0;
+  for (let c = 0; c < COLS; c++) {
+    const v = at(c, ROWS - 1).reduce((a, b) => a + b) / 3;
+    if (v > 60 && v < 195) unclear++;
+    t = (t << 1) | (v >= 128 ? 1 : 0);
+  }
+  return {wrong, t, unclear};
+}
+
+window.run = async ({codec = 'H264', seconds = 30, fps = 30, sizes = [[1920, 1080]], every = 2.4} = {}) => {
+  const canvas = document.createElement('canvas');
+  [canvas.width, canvas.height] = sizes[0];
+  const ctx = canvas.getContext('2d');
+  let k = 0;
+  const now16 = () => Math.round(performance.now()) & 0xffff;
+  draw(ctx, canvas.width, canvas.height, k, now16());
+  const stream = canvas.captureStream(fps);
+
+  const pc1 = new RTCPeerConnection(), pc2 = new RTCPeerConnection();
+  pc1.onicecandidate = e => e.candidate && pc2.addIceCandidate(e.candidate);
+  pc2.onicecandidate = e => e.candidate && pc1.addIceCandidate(e.candidate);
+  const sender = pc1.addTrack(stream.getVideoTracks()[0], stream);
+  const tr = pc1.getTransceivers()[0];
+  const caps = RTCRtpSender.getCapabilities('video').codecs;
+  const wanted = caps.filter(c => c.mimeType === 'video/' + codec &&
+      (codec !== 'H264' || /packetization-mode=1/.test(c.sdpFmtpLine || '')));
+  if (!wanted.length) throw new Error('no ' + codec + ' encoder: ' + caps.map(c => c.mimeType).join(' '));
+  tr.setCodecPreferences(wanted);
+  const shown = new Promise(ok => pc2.ontrack = e => { document.getElementById('v').srcObject = e.streams[0]; ok(); });
+  await pc1.setLocalDescription();
+  await pc2.setRemoteDescription(pc1.localDescription);
+  await pc2.setLocalDescription();
+  await pc1.setRemoteDescription(pc2.localDescription);
+  const p = sender.getParameters();
+  p.degradationPreference = 'maintain-resolution';
+  p.encodings[0].maxBitrate = 20e6;
+  await sender.setParameters(p);
+  await shown;
+
+  const video = document.getElementById('v');
+  const small = document.createElement('canvas');
+  small.width = COLS * 4; small.height = ROWS * 4;
+  const sctx = small.getContext('2d', {willReadFrequently: true});
+  const pictures = [];
+  let running = true;
+  const look = (when, meta) => {
+    if (!running) return;
+    sctx.drawImage(video, 0, 0, small.width, small.height);
+    const r = read(sctx.getImageData(0, 0, small.width, small.height).data);
+    pictures.push({at: performance.now(), w: meta.width, h: meta.height, wrong: r.wrong,
+                   unclear: r.unclear, delay: ((now16() - r.t) & 0xffff)});
+    video.requestVideoFrameCallback(look);
+  };
+  video.requestVideoFrameCallback(look);
+
+  const t0 = performance.now();
+  const changes = [];
+  let size = 0, nextChange = t0 + every * 1000;
+  await new Promise(done => {
+    const tick = () => {
+      const t = performance.now();
+      if (t - t0 > seconds * 1000) return done();
+      if (sizes.length > 1 && t >= nextChange) {
+        size = (size + 1) % sizes.length;
+        [canvas.width, canvas.height] = sizes[size];
+        changes.push({at: t, to: sizes[size]});
+        nextChange += every * 1000;
+      }
+      k = (k + 1) % palette.length;
+      draw(ctx, canvas.width, canvas.height, k, now16());
+      setTimeout(tick, 1000 / fps);
+    };
+    tick();
+  });
+  running = false;
+
+  const stats = {};
+  (await pc2.getStats()).forEach(s => {
+    if (s.type === 'inbound-rtp' && s.kind === 'video') {
+      Object.assign(stats, {decoder: s.decoderImplementation, powerEfficient: s.powerEfficientDecoder,
+        framesDecoded: s.framesDecoded, framesDropped: s.framesDropped, keyFrames: s.keyFramesDecoded,
+        decodeMsPerFrame: s.framesDecoded ? 1000 * s.totalDecodeTime / s.framesDecoded : null,
+        width: s.frameWidth, height: s.frameHeight, pliCount: s.pliCount, nackCount: s.nackCount});
+    }
+  });
+  (await pc1.getStats()).forEach(s => {
+    if (s.type === 'outbound-rtp' && s.kind === 'video') {
+      Object.assign(stats, {encoder: s.encoderImplementation, sentWidth: s.frameWidth, limitation: s.qualityLimitationReason});
+    }
+  });
+  pc1.close(); pc2.close();
+
+  // The video shows an empty picture before the stream's first: from the
+  // first one that fits the pattern on. A change is garbled when a picture
+  // shown in the 3 s after it is.
+  const first = pictures.findIndex(p => p.wrong === 0);
+  pictures.splice(0, first < 0 ? pictures.length : first);
+  const bad = pictures.filter(p => p.wrong > 2);
+  const garbled = changes.filter(c => bad.some(p => p.at >= c.at && p.at < c.at + 3000)).length;
+  const delays = pictures.filter(p => p.unclear === 0).map(p => p.delay).sort((a, b) => a - b);
+  const q = f => delays.length ? delays[Math.min(delays.length - 1, Math.floor(delays.length * f))] : null;
+  const seenSizes = [...new Set(pictures.map(p => p.w + 'x' + p.h))];
+  return {codec, fps, seconds, changes: changes.length, garbledChanges: garbled,
+          pictures: pictures.length, badPictures: bad.length, sizesShown: seenSizes,
+          delayMs: {p50: q(0.5), p95: q(0.95), max: q(1)},
+          firstBad: bad.slice(0, 5), ...stats};
+};
+</script>
