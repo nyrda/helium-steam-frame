@@ -91,6 +91,27 @@ The nightly upkeep does this by itself (see `docs/upkeep.md`). By hand:
    been tried.
 4. Build as above, then keep it and install it on the headset.
 
+## Releases for the updater
+
+`build/release.sh` turns a kept build into a release that `frame/update.sh`
+on a headset can install. It prepares and signs, it never uploads.
+
+```sh
+build/release.sh keygen                    # once: the signing key
+build/release.sh ID --url URL              # ~/helium-frame/release/ID
+```
+
+The key is an ed25519 ssh key in `~/.config/helium-frame-release`, outside
+the repository. Its public half is `frame/release-key.pub`, and installers
+carry it. Whoever has the private key can make builds that headsets
+install, so it stays on forge.
+
+A release folder holds the build, the installer (`frame/` of the committed
+recipe, with `update.conf` naming URL), `helium-frame.release` (the version
+id and the SHA-256 of both) and its signature. Published as the files of a
+GitHub release, URL is `https://github.com/OWNER/REPO/releases/latest/download`.
+Publishing is a person's step.
+
 ## Disk
 
 The first build of 0.23.4.1 used these on forge. Compiling took 3 h 37 min

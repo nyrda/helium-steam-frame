@@ -34,8 +34,8 @@ H.265 WebRTC stream. The numbers are in `docs/verification.md`.
 |---|---|
 | `patches/` | our series, each patch with a description. 0002 to 0004 are by mmis1000 from [chromium-webxr-steam-frame](https://github.com/mmis1000/chromium-webxr-steam-frame), 0005 to 0007 were written for this repository, 0008 (HEVC) was written here |
 | `helium-linux.version` | the Helium release the recipe builds |
-| `build/` | the build (`container/run.sh`, `build.sh`, `flags.frame.gn`), the patch check (`check-patches.py`) and the upkeep (`upkeep.sh`) |
-| `frame/` | the installer, launcher, version switch and uninstaller for the headset |
+| `build/` | the build (`container/run.sh`, `build.sh`, `flags.frame.gn`), the patch check (`check-patches.py`), the upkeep (`upkeep.sh`) and the signed releases for the updater (`release.sh`) |
+| `frame/` | the installer, launcher, version switch, updater and uninstaller for the headset |
 | `tools/` | what the checks on the headset use: `cdp.py` and the test pages |
 | `docs/building.md` | how to build, and how to move to a new Helium release by hand |
 | `docs/headset.md` | how it is installed on the Frame, the launcher's flags, what Helium does differently there |
@@ -62,7 +62,9 @@ ssh steamos@FRAME helium-frame-installer/install.sh helium-frame-arm64.tar.xz
 
 It appears as "Helium" in the Steam library and the desktop menu, with its
 own profile in `~/.config/helium-frame`. `~/.local/share/helium-frame/switch.sh --back`
-returns to the version before.
+returns to the version before. Asked in a terminal, the installer offers a
+daily timer that installs new signed releases by itself
+(`docs/headset.md`, Updates).
 
 A new Helium release is built and put on the headset by the nightly upkeep
 on forge (`docs/upkeep.md`). By hand, `build/check-patches.py RELEASE` says

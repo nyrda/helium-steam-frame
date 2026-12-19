@@ -20,13 +20,16 @@ The installer puts everything below the home directory:
 | `~/helium-frame/previous` | link to the version before |
 | `~/.config/helium-frame` | the profile, shared by all versions |
 | `~/.local/bin/helium-frame` | the launcher |
-| `~/.local/share/helium-frame` | `switch.sh`, `uninstall.sh` and what they need |
+| `~/.local/share/helium-frame` | `switch.sh`, `update.sh`, `uninstall.sh` and what they need, `update.conf`, the release key, `pending` |
+| `~/.config/systemd/user/helium-frame-update.*` | the daily update timer and its service, only with automatic updates |
 | `~/.local/share/applications/helium-frame.desktop` | the entry in the desktop menu, "Helium" |
 | Steam library | "Helium", a non-Steam shortcut to the launcher |
 
 It runs `helium --version` of a new build before it counts as installed,
-switches the launcher to it unless Helium runs (or `--no-switch` is given),
-and keeps the current and the previous version, removing older ones. It does
+switches the launcher to it (not with `--no-switch`), and keeps the current
+and the previous version, removing older ones. While Helium runs it does not
+switch: it writes the version to `pending`, and the launcher switches to it
+at Helium's next start. It does
 not register Helium for web links and does not make it the default browser.
 The user's Flatpak Chromium and the Chromium fork stay as they are.
 
@@ -34,6 +37,46 @@ The Steam library entry is added through the Steam client's local DevTools
 port (127.0.0.1:8080), as the Chromium fork's installer does, so Steam does
 not need a restart. If that fails, add the launcher by hand in Desktop Mode
 with Games > Add a Non-Steam Game.
+
+## Updates
+
+Run in a terminal for the first time, the installer asks whether to look
+for new versions once a day and install them. The answer is kept.
+`--auto-update` and `--no-auto-update` give it beforehand or change it
+later, `--update-url URL` sets where to look (otherwise the address the
+installer came with).
+
+With automatic updates a systemd user timer, `helium-frame-update.timer`,
+runs `~/.local/share/helium-frame/update.sh` once a day, at a random time in
+the first hour after midnight, or after the next start when the headset was
+off. It needs no root. By hand:
+
+```sh
+~/.local/share/helium-frame/update.sh          # look and install now
+cat ~/.local/share/helium-frame/update-last.txt
+systemctl --user list-timers helium-frame-update.timer
+```
+
+What a run does:
+
+1. Fetches `helium-frame.release` and its signature from the update address
+   and checks the signature against `release-key.pub`, which came with the
+   installer. Unsigned or otherwise signed: nothing changes.
+2. Stops when the release is not newer than every installed version, or is
+   installed already. A version chosen with `switch.sh --back` stays.
+3. Fetches the build and the installer of the release and checks them
+   against the SHA-256 in the signed manifest.
+4. Installs with the installer of the release, without touching the Steam
+   library entry. When Helium runs, the new version starts with Helium's
+   next start.
+
+A release whose files do not match its manifest, or whose installer fails,
+is noted in `update-failed` and not fetched again until a newer one comes.
+`rm ~/.local/share/helium-frame/update-failed` makes the next run try it
+again.
+
+The releases are made on forge with `build/release.sh` (see
+`docs/building.md`). It prepares and signs them, it never uploads.
 
 ## Switching between versions
 
@@ -43,7 +86,8 @@ with Games > Add a Non-Steam Game.
 ~/.local/share/helium-frame/switch.sh ID         # a given version
 ```
 
-A switch is refused while Helium runs. All versions share the profile.
+A switch is refused while Helium runs. A switch by hand replaces a pending
+one. All versions share the profile.
 Going back from a newer Chromium to an older one with the same profile can
 warn or lose settings that are new, so going back is meant for the version
 just before.
