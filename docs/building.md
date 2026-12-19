@@ -86,7 +86,10 @@ The nightly upkeep does this by itself (see `docs/upkeep.md`). By hand:
    without times) and builds there. Unchanged files keep their times, so
    only what changed is compiled, and the ThinLTO cache stays. It needs
    25 GB free for the fresh tree. An interrupted run starts the fresh tree
-   again and keeps `src.kept`. The old download can go:
+   again and keeps `src.kept`. Measured with the 0.23.4.1 tree marked as
+   another source: fresh tree 3 min, copy 2 min (35 files and folders
+   differed), build 1 step in 6.5 s, the same `helium` binary to the byte.
+   The old download can go:
 
    ```sh
    rm -rf ~/helium-frame/helium-linux/build/download_cache
