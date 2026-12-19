@@ -182,8 +182,11 @@ keep() {
   cp "$archive" "$dir.part/$ARCHIVE_NAME"
   (cd "$dir.part" && sha256sum "$ARCHIVE_NAME" > "$ARCHIVE_NAME.sha256")
   frame_build "$archive" > "$dir.part/FRAME-BUILD"
-  tar -xJOf "$archive" ./helium | readelf -d /dev/stdin 2>/dev/null |
-    sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p' | sort > "$dir.part/needed.txt" || true
+  # readelf needs a file it can seek in, not a pipe.
+  tar -xJOf "$archive" ./helium > "$dir.part/helium.tmp"
+  readelf -d "$dir.part/helium.tmp" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p' |
+    sort > "$dir.part/needed.txt"
+  rm -f "$dir.part/helium.tmp"
   mv "$dir.part" "$dir"
   say "Kept as $dir"
   local old
