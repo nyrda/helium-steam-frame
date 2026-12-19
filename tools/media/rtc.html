@@ -152,12 +152,16 @@ window.run = async ({codec = 'H264', seconds = 30, fps = 30, sizes = [[1920, 108
   pictures.splice(0, first < 0 ? pictures.length : first);
   const bad = pictures.filter(p => p.wrong > 2);
   const garbled = changes.filter(c => bad.some(p => p.at >= c.at && p.at < c.at + 3000)).length;
-  const delays = pictures.filter(p => p.unclear === 0).map(p => p.delay).sort((a, b) => a - b);
+  // A delay past 30 s is a timestamp read from a picture in the future: a
+  // misread bit of the timestamp row, left out of the delays and counted.
+  const readable = pictures.filter(p => p.unclear === 0);
+  const misread = readable.filter(p => p.delay > 30000).length;
+  const delays = readable.filter(p => p.delay <= 30000).map(p => p.delay).sort((a, b) => a - b);
   const q = f => delays.length ? delays[Math.min(delays.length - 1, Math.floor(delays.length * f))] : null;
   const seenSizes = [...new Set(pictures.map(p => p.w + 'x' + p.h))];
   return {codec, fps, seconds, changes: changes.length, garbledChanges: garbled,
           pictures: pictures.length, badPictures: bad.length, sizesShown: seenSizes,
-          delayMs: {p50: q(0.5), p95: q(0.95), max: q(1)},
+          delayMs: {p50: q(0.5), p95: q(0.95), max: q(1)}, misreadTimestamps: misread,
           firstBad: bad.slice(0, 5), ...stats};
 };
 </script>

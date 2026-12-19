@@ -93,13 +93,13 @@ The nightly upkeep does this by itself (see `docs/upkeep.md`). By hand:
 
 ## Disk
 
-The first build of 0.23.4.1 used these on forge (see `docs/verification.md`
-for the times):
+The first build of 0.23.4.1 used these on forge. Compiling took 3 h 37 min
+with 16 threads at nice 15:
 
 | | Size |
 |---|---|
 | Chromium tarball in `download_cache` | 3.9 GB |
 | Unpacked and patched tree | 16 GB |
-| Tree with the finished build | see `docs/verification.md` |
+| Tree with the finished build | 27 GB, of which `out/Default` 15 GB |
 | Build image | about 2 GB |
-| Archive | see `docs/verification.md` |
+| Archive | 110 MB |

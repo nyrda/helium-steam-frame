@@ -12,6 +12,8 @@ Python's standard library only.
   cdp.py PORT tabs                    the open tabs
   cdp.py PORT eval TARGET JS          evaluates JS in the tab (promises awaited)
   cdp.py PORT media TARGET SECONDS [JS]
+
+A call waits up to CDP_TIMEOUT seconds for its answer (default 60).
       listens to the Media domain of the tab for SECONDS, after running JS
       (for example one that starts a video), and prints every player's
       properties (kVideoDecoderName, kIsPlatformVideoDecoder ...), events
@@ -33,7 +35,7 @@ class WS:
     def __init__(self, url):
         host_port, path = url[len("ws://"):].split("/", 1)
         host, port = host_port.split(":")
-        self.s = socket.create_connection((host, int(port)), timeout=60)
+        self.s = socket.create_connection((host, int(port)), timeout=float(os.environ.get("CDP_TIMEOUT", 60)))
         key = base64.b64encode(os.urandom(16)).decode()
         self.s.sendall((f"GET /{path} HTTP/1.1\r\nHost: {host_port}\r\nUpgrade: websocket\r\n"
                         f"Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\n"
