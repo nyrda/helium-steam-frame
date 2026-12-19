@@ -23,10 +23,11 @@ Frame (2026-12-19). Checked there: AV1, HEVC, H.264 and VP9 play on the
 Iris decoder with the right picture, WebRTC with AV1 and H.264 went through
 hundreds of size changes without a garbled picture, H.264 has no frame of
 delay, WebRTC offers H.265 for receiving, uBlock blocks ads from the first
-start and WebXR reports immersive-vr as supported. Known fault: a VP9
-WebRTC stream right after another one in the same page gets no pictures.
-Not checked yet: entering VR, a change of refresh rate, and receiving an
-H.265 WebRTC stream. The numbers are in `docs/verification.md`.
+start, and "Enter VR" shows the page's picture in the headset at 72
+frames a second. Known faults: a second VR session in the same browser
+failed once (its VR process crashed), and a VP9 WebRTC stream right after
+another one in the same page gets no pictures. Not checked yet: a change of
+refresh rate, and receiving an H.265 WebRTC stream. The numbers are in `docs/verification.md`.
 
 ## What is where
 

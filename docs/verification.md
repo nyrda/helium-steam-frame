@@ -156,10 +156,30 @@ follows the HEVC build flag). It has no H.265 encoder on Linux, so a
 loopback test in one page cannot send H.265. Receiving needs a sender from
 outside the browser.
 
+### WebXR with somebody wearing the headset
+
+With the 0008 build (`0.23.4.1-20261219T0253Z`), launcher and test profile,
+`tools/media/xr.html`, 2026-12-19 about 05:45, while the user's own Helium
+ran beside it with its own profile:
+
+| | Result |
+|---|---|
+| `isSessionSupported("immersive-vr")` | true |
+| First session, dark grey, 20 s | started after about 6 s, 1442 frames, 72 a second (median 13.9 ms, p95 14.0 ms), 2 views, framebuffer 3456 x 1728 (1728 x 1728 an eye), opaque, ended cleanly |
+| Seen by the wearer | "nothing": the dark grey cannot be told from no picture |
+| Second session in the same browser, after a reload of the page | started, 0 frames, ended by itself. The browser's XRDeviceService process crashed at the request (crashpad wrote no dump) and a new one started |
+| After a restart of the browser, 4 colours over the whole view, 5 s each | 1441 frames, all with a pose, 72 a second, no crash |
+| Seen by the wearer | "the rotating colors" |
+
+So entering VR works, and the picture reaches the headset. A second
+session in the same browser did not: see below.
+
 ### Not verified yet
 
 - A WebRTC stream in H.265: Chromium on Linux cannot send one, so it needs
   a sender from outside.
-- A WebXR session ("Enter VR"): it needs somebody wearing the headset.
+- A second WebXR session in the same browser. Once it failed with a crash
+  of the XRDeviceService process. Whether that happens every time, or only
+  after a reload of the page, was not tried yet.
 - A change of the refresh rate during a session (0007): it changes a setting
   of the headset and was not done without asking.
