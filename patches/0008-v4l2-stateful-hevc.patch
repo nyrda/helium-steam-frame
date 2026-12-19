@@ -1,0 +1,33 @@
+From: nyrda
+Subject: v4l2: decode HEVC in the stateful decoder
+
+The stateful decoder listed HEVC among its supported configurations, so
+pages were told that HEVC plays and the platform decoder was chosen for it,
+but it then refused every HEVC buffer as an unsupported codec. Playback
+ended with a decode error before a frame reached the driver.
+
+Hand HEVC buffers to the driver as VP9 and AV1 are. FFmpegDemuxer and the
+MP4 parser of Media Source both give one whole frame per buffer in Annex B,
+with the parameter sets inserted before every key frame, which is what the
+Iris driver takes for its HEVC format. Nothing else of the decoder needs
+HEVC specific handling: the input buffer size, the resolution change and
+the output formats are the same as for VP9.
+---
+--- a/media/gpu/v4l2/v4l2_stateful_video_decoder.cc
++++ b/media/gpu/v4l2/v4l2_stateful_video_decoder.cc
+@@ -532,12 +532,10 @@
+       decoder_buffer_and_callbacks_.push(std::move(a));
+     }
+ 
+-  } else if (VideoCodecProfileToVideoCodec(config_.profile()) ==
+-             VideoCodec::kHEVC) {
+-    NOTIMPLEMENTED();
+-    std::move(decode_cb).Run(DecoderStatus::Codes::kUnsupportedCodec);
+-    return;
+   } else {
++    // VP8, VP9, AV1, low-delay H.264 and HEVC: the demuxers and WebRTC hand
++    // over one whole frame per buffer, HEVC in Annex B with its parameter
++    // sets before every key frame, which is what the driver takes.
+     decoder_buffer_and_callbacks_.emplace(std::move(buffer),
+                                           std::move(decode_cb));
+   }

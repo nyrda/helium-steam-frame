@@ -31,7 +31,7 @@ during the tests. The numbers, and what is open, are in
 
 | | |
 |---|---|
-| `patches/` | our series, each patch with a description. 0002 to 0004 are by mmis1000 from [chromium-webxr-steam-frame](https://github.com/mmis1000/chromium-webxr-steam-frame), 0005 to 0007 were written for this repository |
+| `patches/` | our series, each patch with a description. 0002 to 0004 are by mmis1000 from [chromium-webxr-steam-frame](https://github.com/mmis1000/chromium-webxr-steam-frame), 0005 to 0007 were written for this repository, 0008 (HEVC) was written here |
 | `helium-linux.version` | the Helium release the recipe builds |
 | `build/` | the build (`container/run.sh`, `build.sh`, `flags.frame.gn`), the patch check (`check-patches.py`) and the upkeep (`upkeep.sh`) |
 | `frame/` | the installer, launcher, version switch and uninstaller for the headset |

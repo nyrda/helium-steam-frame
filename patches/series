@@ -4,3 +4,4 @@
 0005-v4l2-stateful-resolution-change.patch
 0006-v4l2-stateful-h264-low-delay.patch
 0007-vulkan-recreate-out-of-date-swapchain.patch
+0008-v4l2-stateful-hevc.patch
