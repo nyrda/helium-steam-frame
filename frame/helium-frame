@@ -7,6 +7,15 @@
 set -euo pipefail
 
 root=${HELIUM_FRAME_HOME:-$HOME/helium-frame}
+state=$HOME/.local/share/helium-frame
+
+# A version installed while Helium ran (install.sh, update.sh) is switched
+# to here, when no Helium runs any more. switch.sh refuses while one runs,
+# and the switch then waits for the next start.
+if [[ -f "$state/pending" && -x "$state/switch.sh" ]]; then
+  "$state/switch.sh" "$(cat "$state/pending")" > /dev/null 2>&1 || true
+fi
+
 helium=$root/current/helium
 [[ -x "$helium" ]] || { echo "helium-frame: no build at $helium (run frame/install.sh)" >&2; exit 1; }
 

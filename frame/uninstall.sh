@@ -1,7 +1,7 @@
 #!/bin/bash
 # Run on the Steam Frame to remove what frame/install.sh added: all versions
-# in ~/helium-frame, the launcher, the menu entry and the Steam library
-# entry. The profile (~/.config/helium-frame: settings, cookies, history,
+# in ~/helium-frame, the launcher, the menu entry, the update timer and the
+# Steam library entry. The profile (~/.config/helium-frame: settings, cookies, history,
 # extensions) is kept unless --remove-profile is given. Refused while Helium
 # runs.
 #
@@ -29,6 +29,12 @@ fi
 if [[ -z "${HELIUM_FRAME_NO_STEAM:-}" ]]; then
   python3 "$state/steam-shortcut.py" remove "$steam_name" "$state/steam-appid" ||
     echo "Could not remove the Steam library entry, delete \"$steam_name\" from the library by hand." >&2
+fi
+units=$HOME/.config/systemd/user
+if [[ -f "$units/helium-frame-update.timer" ]]; then
+  systemctl --user disable --now helium-frame-update.timer > /dev/null 2>&1 || true
+  rm -f "${units:?}/helium-frame-update.timer" "${units:?}/helium-frame-update.service"
+  systemctl --user daemon-reload
 fi
 rm -rf "${root:?}" "${state:?}"
 rm -f "$launcher" "$desktop"
