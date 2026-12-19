@@ -66,10 +66,13 @@ read -r installer installer_sum <<< "$(field installer)"
 
 # Newer than every installed version, or nothing to do.
 newest=$(ls -1 "$root/versions" 2>/dev/null | grep -v '\.part$' | sort -V | tail -n 1 || true)
+# A release that is installed is left as it is, also when it is not the
+# current version: switch.sh --back is a choice the updater respects.
 if [[ -d "$root/versions/$id" ]]; then
   pending=$(cat "$state/pending" 2>/dev/null || true)
   if [[ $pending == "$id" ]]; then finish "$id is installed and starts with Helium's next start."; fi
-  finish "Up to date: $id."
+  if [[ $(version_of current) == "$id" ]]; then finish "Up to date: $id."; fi
+  finish "The release has $id, which is installed already. Helium starts $(version_of current)."
 fi
 if [[ -n "$newest" && "$(printf '%s\n%s\n' "$newest" "$id" | sort -V | tail -n 1)" == "$newest" ]]; then
   finish "Up to date: the release has $id, installed is $newest."
