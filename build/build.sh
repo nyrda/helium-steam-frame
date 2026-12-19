@@ -161,8 +161,12 @@ package() {
   stage "package"
   rm -rf "$out"
   mkdir -p "$out/locales"
-  # What Helium's own archive holds, without chromedriver.
+  # What Helium's own archive holds, without chromedriver. The build makes
+  # no xdg-mime or xdg-settings, and Helium's archive lacks them too.
   for file in $(grep -v '^chromedriver$' "$_root_dir/package/runtime-files.txt"); do
+    case $file in
+      xdg-mime|xdg-settings) [ -e "$_out_dir/$file" ] || continue ;;
+    esac
     cp -r "$_out_dir/$file" "$out/"
   done
   cp "$_out_dir/locales/"*.pak "$out/locales/"
