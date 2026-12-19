@@ -4,8 +4,8 @@ A build of the [Helium](https://helium.computer) browser for Valve's Steam
 Frame headset (SteamOS, arm64), with the patches its video chip and SteamVR
 need:
 
-- video decoding on the Frame's chip (V4L2, the Iris driver), for AV1, H.264
-  and VP9, and HEVC with 0008 (not yet checked)
+- video decoding on the Frame's chip (V4L2, the Iris driver), for AV1, HEVC,
+  H.264 and VP9
 - a change of the video's size without a garbled picture or a chip fault
 - WebRTC's H.264 without a frame of delay
 - a graphics process that survives SteamVR changing the screen's refresh rate
@@ -18,15 +18,15 @@ that keeps the build current. Nothing of it is published.
 
 ## Status
 
-Helium 0.23.4.1 with the six patches, built on forge and installed on the
-Frame (2026-12-19). Checked there: H.264, VP9 and AV1 play on the Iris
-decoder, WebRTC survives 79 changes of size per codec without a garbled
-picture, H.264 has no frame of delay, uBlock blocks ads from the first start
-and WebXR reports immersive-vr as supported. Not checked yet: HEVC (0008 is
-built and installed beside, not switched to), entering VR and a change of
-refresh rate. Once the video firmware reported a fault
-during the tests. The numbers, and what is open, are in
-`docs/verification.md`.
+Helium 0.23.4.1 with the seven patches, built on forge and installed on the
+Frame (2026-12-19). Checked there: AV1, HEVC, H.264 and VP9 play on the
+Iris decoder with the right picture, WebRTC with AV1 and H.264 went through
+hundreds of size changes without a garbled picture, H.264 has no frame of
+delay, WebRTC offers H.265 for receiving, uBlock blocks ads from the first
+start and WebXR reports immersive-vr as supported. Known fault: a VP9
+WebRTC stream right after another one in the same page gets no pictures.
+Not checked yet: entering VR, a change of refresh rate, and receiving an
+H.265 WebRTC stream. The numbers are in `docs/verification.md`.
 
 ## What is where
 

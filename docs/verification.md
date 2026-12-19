@@ -107,12 +107,48 @@ the chip decoding HEVC through V4L2 outside any browser on 2026-12-17 (2240 x
 1260 at 144 a second, 1.5 ms p50 from queue to picture), so the chip and its
 driver can do it.
 
-The build with 0008 (`0.23.4.1-20261219T0253Z`) is installed beside the
-first one, not switched to. It was tried only headless, because the headset
-was in use for VR: there HEVC, AV1 and H.264 all stopped after a few frames
-with `PIPELINE_ERROR_DISCONNECTED` and a crash of some process each time
-(no dump was kept), while H.264 and AV1 play in a window. Headless is no
-test of decoding on the Frame. HEVC in a window is still to be checked.
+The build with 0008 (`0.23.4.1-20261219T0253Z`) was then run in a window
+with the launcher and the test profile:
+
+| | Result |
+|---|---|
+| HEVC Main 1080p60 (x265, `hvc1` in MP4) | V4L2VideoDecoder (platform decoder), 0 of 366 dropped, no error |
+| AV1, H.264, VP9 1080p60 | V4L2VideoDecoder, 1, 1 and 0 of 367 dropped |
+| Decoder device during HEVC | the GPU process holds `/dev/video22` (`/dev/video-dec0`), none before |
+| Pictures, frame at 2.5 s against H.264's | HEVC differs by 0.59 of 255 on average (26 of 20736 pixels by more than 40), AV1 by 0.83, VP9 by 0.87 |
+| `RTCRtpReceiver.getCapabilities("video")` | H265 `profile-id=1` (Main) and `profile-id=2` (Main 10), `level-id=180`, besides VP9, H264 and AV1 |
+| `RTCRtpSender.getCapabilities("video")` | VP8, H264, AV1, VP9: no H265 |
+| Kernel log during all of it | empty |
+
+Tried headless first, because the headset was thought to be in use: there
+HEVC, AV1 and H.264 all stopped after a few frames with
+`PIPELINE_ERROR_DISCONNECTED` and a crash each time, and the gamescope
+Vulkan layer logged "Gamescope WSI Layer Error" 89 times. Headless is no
+test of decoding on the Frame.
+
+Helium has started this build since 2026-12-19 04:20. The first one is
+`previous`.
+
+### Repeated WebRTC runs
+
+With the 0008 build, in one page, kernel log checked after every run:
+
+- 6 rounds of AV1 then H.264, 30 s each, 1080p and 720p in turn every
+  0.8 s, at 30 and 60 a second in turn: 12 runs, 444 changes, 0 garbled,
+  0 bad pictures, 0 dropped, 1200 to 1800 decoder interrupts a run, delay
+  p50 60 to 71 ms.
+- 720p only, 20 s at 5 then 20 s at 30 a second, twice each for AV1 and
+  H.264: 8 runs, 0 bad pictures, 0 dropped.
+- The same for VP9: the run at 30 a second right after the one at 5 got
+  no picture, twice (0 and 2 frames decoded of about 588). VP9 at 30 a
+  second after an H.264 run was normal (596 pictures), the next VP9 run
+  failed again.
+
+So a VP9 WebRTC stream that follows another VP9 stream in the same page
+gets no pictures. AV1 and H.264 never did. VP9 file playback is not
+affected. This time the kernel logged nothing: the firmware fault seen in
+the first runs is not needed for the stall. Not looked into further, VP9 is
+second to AV1, HEVC and H.264 here.
 
 WebRTC: Chromium offers H.265 for receiving when the GPU process reports an
 HEVC decoder (`WebRtcAllowH265Receive` is on by default, `rtc_use_h265`
@@ -122,7 +158,8 @@ outside the browser.
 
 ### Not verified yet
 
-- HEVC with 0008, in a window and over WebRTC.
+- A WebRTC stream in H.265: Chromium on Linux cannot send one, so it needs
+  a sender from outside.
 - A WebXR session ("Enter VR"): it needs somebody wearing the headset.
 - A change of the refresh rate during a session (0007): it changes a setting
   of the headset and was not done without asking.
