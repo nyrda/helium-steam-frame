@@ -21,6 +21,14 @@
 # goes on where it stopped. After a change of a patch it takes the old series
 # out of the tree, applies the new one and builds what changed.
 #
+# A new Helium release does not start from nothing either. The built tree is
+# moved aside, the new release is prepared in a fresh tree exactly as for a
+# first build, and only the files whose content differs are copied into the
+# kept tree. Unchanged files keep their times, so the build redoes only what
+# changed, and the build output and the ThinLTO cache stay. A new PGO profile
+# (a new Chromium version) still compiles everything, since every object
+# depends on it.
+#
 #   HELIUM_FRAME_STEPS  steps to run, in order (default "prepare build package")
 #   HELIUM_VERSION      a release of helium-linux other than the pinned one
 set -euo pipefail
@@ -110,13 +118,45 @@ gn_args() {
   grep -v -e '^#' -e '^[[:space:]]*$' "$ours" >> "$_out_dir/args.gn"
 }
 
+# What the tree was prepared from.
+source_id() {
+  echo "helium-linux $(git -C "$_root_dir" describe --tags) ($(git -C "$_root_dir" rev-parse HEAD)), helium $(git -C "$_main_repo" rev-parse HEAD), chromium $(cat "$_main_repo/chromium_version.txt")"
+}
+
 prepare() {
   helium
   guard
-  stage "prepare: helium-linux $(git -C "$_root_dir" describe --tags), Chromium $(cat "$_main_repo/chromium_version.txt")"
+  local kept=$_build_dir/src.kept want have
+  want=$(source_id)
+  have=$(cat "$_src_dir/.frame-source" 2>/dev/null || true)
+  stage "prepare: $want"
+
+  if [ -d "$kept" ]; then
+    stage "prepare: a fresh tree was being made beside the kept one, starting it again"
+    rm -rf "$_src_dir"
+  elif [ -e "$_src_dir/.downloaded.stamp" ] && [ "$have" != "$want" ]; then
+    if [ -d "$_out_dir" ]; then
+      stage "prepare: the tree is of ${have:-an unknown source}, its build is kept and a fresh tree is made beside it"
+      mv "$_src_dir" "$kept"
+    else
+      # Prepared, never built: nothing in it is worth keeping.
+      stage "prepare: removing the unbuilt tree of ${have:-an unknown source}"
+      rm -rf "$_src_dir" "$_build_dir/frame-patches" "$_namesubs_cache"
+    fi
+  fi
+  if [ -d "$kept" ]; then
+    # They describe the kept tree. The fresh one gets its own.
+    rm -rf "$_build_dir/frame-patches" "$_namesubs_cache"
+    local avail
+    avail=$(df --output=avail -BG "$W" | tail -n 1 | tr -dc 0-9)
+    if [ "$avail" -lt 25 ]; then stage "ABORT: only ${avail}G free, a fresh tree beside the kept one needs 25G"; return 3; fi
+  fi
 
   # Helium's scripts/build.sh, without its removal of out/ before every build.
   fetch_sources false false
+  # Written once the source is unpacked, so that an interrupted prepare goes
+  # on in the same tree and one for another release is recognised.
+  [ -f "$_src_dir/.frame-source" ] || echo "$want" > "$_src_dir/.frame-source"
   guard
   apply_patches
   apply_domsub
@@ -131,6 +171,19 @@ prepare() {
   if [ ! -f "$_src_dir/.frame-pgo.stamp" ]; then
     stage "$(fetch_pgo_profile true | tail -n 1)"
     touch "$_src_dir/.frame-pgo.stamp"
+  fi
+
+  if [ -d "$kept" ]; then
+    # No -t: a file with the same content keeps the time it has in the kept
+    # tree. A changed file gets the time of the copy, newer than its objects.
+    stage "prepare: copying what changed into the kept tree"
+    guard
+    local changed
+    changed=$(rsync -rlpD --checksum --delete --exclude=/out/ --itemize-changes \
+                "$_src_dir/" "$kept/" | grep -c . || true)
+    rm -rf "$_src_dir"
+    mv "$kept" "$_src_dir"
+    stage "prepare: $changed files and folders changed, added or removed"
   fi
 
   gn_args

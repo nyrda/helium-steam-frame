@@ -21,13 +21,9 @@ if [ -z "$want" ]; then
 fi
 
 if [ "$(git -C "$dir" rev-parse HEAD)" != "$want" ]; then
-  # Helium's patches are applied to the unpacked tree once and cannot be
-  # taken out of it again, so a tree belongs to the release it was made for.
-  if [ -e "$dir/build/src/.downloaded.stamp" ]; then
-    echo "fetch-helium: $dir/build/src was prepared for another Helium release." >&2
-    echo "Remove it (rm -rf $dir/build/src) and run the build again for $TAG." >&2
-    exit 1
-  fi
+  # A tree prepared for another release stays: build.sh sees from its
+  # .frame-source that it is of another release, prepares a fresh tree
+  # beside it and copies what changed into it.
   git -C "$dir" checkout -q --detach "$want"
 fi
 git -C "$dir" submodule update -q --init

@@ -39,6 +39,8 @@ ARCHIVE_NAME=helium-frame-arm64.tar.xz
 # Free space a build of a new release needs, with the tree, the build and
 # the download, in GB. The first build used about 70 (measured below).
 NEED_GB=${HELIUM_FRAME_NEED_GB:-80}
+# With the built tree of the previous release kept.
+NEED_KEPT_GB=${HELIUM_FRAME_NEED_KEPT_GB:-30}
 mkdir -p "$BUILDS" "$U/reports" "$U/failed"
 
 REPORT=''
@@ -308,18 +310,18 @@ run() {
 
   say ""
   say "## Build"
-  # The tree of the old release goes: its build is kept as an archive, and a
-  # second tree does not fit on the disk. Helium's patches cannot be taken
-  # out of a tree, so it cannot be moved to the new release either.
-  local tree=$W/helium-linux/build
-  local reclaim=0
-  [[ ! -d "$tree" ]] || reclaim=$(du -s -BG "$tree/src" "$tree/download_cache" 2>/dev/null | awk '{s += $1} END {print s + 0}')
-  if (( $(free_gb) + reclaim < NEED_GB )); then
-    failed "not enough disk: $(free_gb) GB free and $reclaim GB in the old tree, a build needs $NEED_GB GB"; return 1
+  # The built tree stays: build.sh prepares the new release in a fresh tree
+  # beside it and copies only what changed into it, so only what changed is
+  # compiled again. That needs about 30 GB free, a first build 80 GB. The old
+  # download goes, the new release brings its own.
+  local tree=$W/helium-linux/build need=$NEED_GB
+  if [[ -d "$tree/src/out/Default" ]]; then
+    need=$NEED_KEPT_GB
+    say "The built tree of the previous release is kept, only what changed is compiled."
   fi
-  if [[ -d "$tree/src" ]]; then
-    say "Removing the tree of the previous release ($reclaim GB with its download)"
-    rm -rf "$tree/src" "$tree/download_cache" "$tree/frame-patches" "$tree/namesubs.tar"
+  rm -rf "$tree/download_cache"
+  if (( $(free_gb) < need )); then
+    failed "not enough disk: $(free_gb) GB free, the build needs $need GB"; return 1
   fi
   local log=$U/build-$release.log
   say "Building Helium $release, log in $log"
