@@ -79,16 +79,18 @@ The nightly upkeep does this by itself (see `docs/upkeep.md`). By hand:
    description says what it does, `git apply --reject` in a scratch tree from
    the check shows where.
 2. Write the release to `helium-linux.version` and commit.
-3. Remove the old tree. Helium's patches cannot be taken out of a tree, so
-   `build/fetch-helium.sh` refuses to move a prepared tree to another
-   release:
+3. Build as below. The built tree stays: `build/build.sh` sees from
+   `build/src/.frame-source` that it is of another release, moves it to
+   `build/src.kept`, prepares the new release in a fresh tree, copies the
+   files whose content differs into the kept tree (rsync by checksum,
+   without times) and builds there. Unchanged files keep their times, so
+   only what changed is compiled, and the ThinLTO cache stays. It needs
+   25 GB free for the fresh tree. An interrupted run starts the fresh tree
+   again and keeps `src.kept`. The old download can go:
 
    ```sh
-   rm -rf ~/helium-frame/helium-linux/build/{src,download_cache,frame-patches,namesubs.tar}
+   rm -rf ~/helium-frame/helium-linux/build/download_cache
    ```
-
-   Keep the last archive (in `~/helium-frame/builds`) until the new one has
-   been tried.
 4. Build as above, then keep it and install it on the headset.
 
 ## Releases for the updater

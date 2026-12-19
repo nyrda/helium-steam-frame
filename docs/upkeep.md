@@ -20,13 +20,15 @@ by hand the same way.
 3. `build/check-patches.py RELEASE` checks that `patches/series` applies to
    the files of the release's Chromium version, after Helium's own changes
    to them. A patch that does not apply ends the run.
-4. It removes the Chromium tree of the previous release
-   (`~/helium-frame/helium-linux/build/src` and its download) and builds
-   the new release with `build/container/run.sh`. The tree cannot be moved
-   to a new release, since Helium's patches cannot be taken out of it, and a
-   second tree does not fit on the disk. The previous build stays as its
-   archive in `~/helium-frame/builds`. The run needs 80 GB free once the old
-   tree is gone and stops before the build if it does not have them.
+4. It builds the new release with `build/container/run.sh` in the kept
+   tree of the previous release. `build.sh` moves that tree aside, prepares
+   the new release in a fresh tree as for a first build, copies only the
+   files whose content differs into the kept tree and builds there, so only
+   what changed is compiled. A new Chromium version brings a new PGO
+   profile, and every object depends on it, so that still compiles
+   everything. The old download goes. The run needs 30 GB free with a kept
+   tree, 80 GB without one, and stops before the build if it does not have
+   them.
 5. It checks the archive with `build/upkeep.sh check` (see below), keeps it
    in `~/helium-frame/builds/ID` and removes all but the two newest kept
    builds. It commits the new release to `helium-linux.version` on `main`

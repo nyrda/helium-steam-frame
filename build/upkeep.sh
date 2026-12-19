@@ -6,8 +6,9 @@
 #   1. asks GitHub for the latest release of imputnet/helium-linux and stops
 #      when the newest kept build is of that release already
 #   2. checks that patches/series applies to it (build/check-patches.py)
-#   3. removes the old Chromium tree and builds the new release niced, with
-#      Helium's own flow and our series (build/container/run.sh)
+#   3. builds the new release niced, with Helium's own flow and our series
+#      (build/container/run.sh), in the kept tree of the previous release:
+#      only what changed is compiled
 #   4. checks the archive (no headset needed) and keeps it in builds/, with
 #      the one before it, removing older ones
 #   5. puts the newest kept build on the headset, as a new version beside the
