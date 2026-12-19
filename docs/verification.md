@@ -96,8 +96,33 @@ of kernel log before these runs. Whether our build causes the firmware fault
 or only meets it, and whether the kernel's message belongs to it, is not
 known. Chromium's own V4L2 path was not tried for comparison.
 
+### HEVC
+
+The first build (six patches) tells pages that HEVC plays: `canPlayType`
+answers "probably" for `hvc1` and `hev1` and Media Source accepts them. It
+then fails at once (`PIPELINE_ERROR_DECODE`, 0 frames) because Chromium's
+stateful V4L2 decoder refuses every HEVC buffer (`NOTIMPLEMENTED`). 0008
+hands HEVC to the driver like VP9 and AV1. A separate test program measured
+the chip decoding HEVC through V4L2 outside any browser on 2026-12-17 (2240 x
+1260 at 144 a second, 1.5 ms p50 from queue to picture), so the chip and its
+driver can do it.
+
+The build with 0008 (`0.23.4.1-20261219T0253Z`) is installed beside the
+first one, not switched to. It was tried only headless, because the headset
+was in use for VR: there HEVC, AV1 and H.264 all stopped after a few frames
+with `PIPELINE_ERROR_DISCONNECTED` and a crash of some process each time
+(no dump was kept), while H.264 and AV1 play in a window. Headless is no
+test of decoding on the Frame. HEVC in a window is still to be checked.
+
+WebRTC: Chromium offers H.265 for receiving when the GPU process reports an
+HEVC decoder (`WebRtcAllowH265Receive` is on by default, `rtc_use_h265`
+follows the HEVC build flag). It has no H.265 encoder on Linux, so a
+loopback test in one page cannot send H.265. Receiving needs a sender from
+outside the browser.
+
 ### Not verified yet
 
+- HEVC with 0008, in a window and over WebRTC.
 - A WebXR session ("Enter VR"): it needs somebody wearing the headset.
 - A change of the refresh rate during a session (0007): it changes a setting
   of the headset and was not done without asking.
