@@ -1,8 +1,49 @@
 # Helium for the Steam Frame
 
-An unofficial build of the [Helium](https://helium.computer) browser (by imput, based on ungoogled-chromium) for Valve's Steam Frame VR headset (SteamOS, arm64, Qualcomm chip with the Iris video decoder driver and Adreno 750 GPU). This project is not affiliated with imput, Google, or Valve.
+An unofficial build of the [Helium](https://helium.computer) browser (by imput, based on ungoogled-chromium) for Valve's Steam Frame VR headset, with hardware video decoding. AV1, HEVC (H.265), and H.264 play on the headset's video decoder instead of the CPU (VP9 too), and pages can enter VR through SteamVR. This project is not affiliated with imput, Google, or Valve.
 
-Helium's own arm64 Linux build decodes video in software on the Frame because it is built for VA-API while the Frame's chip speaks V4L2. This build decodes on the chip, fixes what goes wrong there, and comes with a launcher that turns on Chromium's OpenXR support so pages can enter VR through SteamVR. This repository holds the Chromium patches, the reproducible build recipe, the headset installer, and the test records.
+Helium's own arm64 Linux build is built for VA-API and decodes video in software on the Frame, whose Qualcomm chip (Iris video decoder driver and Adreno 750 GPU) uses V4L2. This build decodes on the chip, fixes what goes wrong there, and comes with a launcher that turns on Chromium's OpenXR support. This repository holds the Chromium patches, the reproducible build recipe, the headset installer, and the test records.
+
+## Install
+
+On the Steam Frame, open a terminal (Konsole in Desktop Mode, or over SSH) and run:
+
+```sh
+curl -LO https://github.com/OWNER/REPO/releases/latest/download/helium-frame-arm64.tar.xz
+curl -LO https://github.com/OWNER/REPO/releases/latest/download/helium-frame-installer.tar.gz
+tar -xzf helium-frame-installer.tar.gz
+frame/install.sh helium-frame-arm64.tar.xz
+```
+
+No root or `sudo` is needed. Everything goes below the home directory: each build in `~/helium-frame/versions/ID`, symlinks `~/helium-frame/current` and `~/helium-frame/previous`, the launcher at `~/.local/bin/helium-frame`, and Helium's own profile in `~/.config/helium-frame`. The installer adds an entry named "Helium" to the Steam library and the desktop menu. Helium does not become the default browser and sits beside any other browser. Steam does not need a restart. If the Steam entry does not appear, add `~/.local/bin/helium-frame` in Desktop Mode with Games > Add a Non-Steam Game.
+
+The installer asks once whether to look for new versions daily. Answering yes installs a systemd user timer that downloads new releases, checks their signature (ed25519, with the public key shipped as [frame/release-key.pub](frame/release-key.pub)) and their SHA-256, and never downgrades. While Helium is open it waits and switches at Helium's next start. Pass `--auto-update` or `--no-auto-update` to answer the question beforehand or change it later. Each release also carries `helium-frame.release` and `helium-frame.release.sig` for the updater. A manual install does not need them.
+
+To roll back to the previous build or remove the installation:
+
+```sh
+~/.local/share/helium-frame/switch.sh --back
+~/.local/share/helium-frame/uninstall.sh
+```
+
+See [docs/headset.md](docs/headset.md) for launcher flags, update details, and how Helium behaves on the Frame.
+
+## What works
+
+Checked on a Steam Frame with Helium 0.23.4.1 (Chromium 159) in December 2026. Some of the earlier checks ran before `0008` was added, which changes only HEVC. Full measurements and test details are in [docs/verification.md](docs/verification.md).
+
+- **Hardware video decoding on Iris:** AV1, HEVC (requires `0008`), H.264, and VP9 at 1080p60 play on `V4L2VideoDecoder` with 0 or 1 dropped frames out of about 367 in 6 seconds, and decoded pictures match H.264 when compared.
+- **WebRTC resolution changes:** AV1 and H.264 went through 444 resolution changes across 12 runs at 30 and 60 fps with 0 garbled pictures. Earlier runs passed 79 changes each for AV1, H.264, and VP9 with 0 garbled pictures.
+- **Low-delay WebRTC H.264:** at 5 fps, median delay is 34 ms, matching VP9 (32 ms). A held-back frame would add 200 ms.
+- **WebXR:** "Enter VR" opens an `immersive-vr` session at 72 frames per second and 1728 x 1728 per eye, with the page's picture visible in the headset.
+- **Ad blocking:** uBlock Origin (bundled with Helium) blocks ads from the first start.
+- **WebRTC H.265 receive:** WebRTC advertises H.265 (Main and Main 10) for receiving. Receiving a live stream has not been tested because Chromium on Linux cannot send H.265, so it requires an external sender.
+
+## Known issues
+
+- A second WebXR session in the same browser failed once: the browser's VR process (`XRDeviceService`) crashed and the session showed nothing until Helium was restarted. It is not yet known whether this happens every time.
+- A VP9 WebRTC stream that follows another VP9 stream in the same page gets no pictures. AV1, H.264, and VP9 video files are not affected.
+- Patch `0007` (refresh rate changes) has not been re-tested on this build.
 
 ## Patches
 
@@ -34,46 +75,6 @@ Patches `0002`, `0003`, and `0004` are by mmis1000 from [chromium-webxr-steam-fr
 
 **0008 — Decode HEVC in the stateful V4L2 decoder.** The stateful decoder listed HEVC among its supported configurations, so pages were told HEVC plays and the platform decoder was selected, but the decoder then refused every HEVC buffer as an unsupported codec before any frame reached the driver. This patch hands HEVC buffers to the driver the same way VP9 and AV1 are handled. Both `FFmpegDemuxer` and the Media Source MP4 parser supply one whole frame per buffer in Annex B with parameter sets before every key frame, which matches what the Iris driver takes, and input buffer sizing, resolution changes, and output formats need no HEVC-specific handling.
 
-## What works
-
-Checked on a Steam Frame with Helium 0.23.4.1 (Chromium 159) in December 2026. Some of the earlier checks ran before `0008` was added, which changes only HEVC. Full measurements and test details are in [docs/verification.md](docs/verification.md).
-
-- **Hardware video decoding on Iris:** AV1, HEVC (requires `0008`), H.264, and VP9 at 1080p60 play on `V4L2VideoDecoder` with 0 or 1 dropped frames out of about 367 in 6 seconds, and decoded pictures match H.264 when compared.
-- **WebRTC resolution changes:** AV1 and H.264 went through 444 resolution changes across 12 runs at 30 and 60 fps with 0 garbled pictures. Earlier runs passed 79 changes each for H.264, VP9, and AV1 with 0 garbled pictures.
-- **Low-delay WebRTC H.264:** at 5 fps, median delay is 34 ms, matching VP9 (32 ms). A held-back frame would add 200 ms.
-- **WebXR:** "Enter VR" opens an `immersive-vr` session at 72 frames per second and 1728 x 1728 per eye, with the page's picture visible in the headset.
-- **Ad blocking:** uBlock Origin (bundled with Helium) blocks ads from the first start.
-- **WebRTC H.265 receive:** WebRTC advertises H.265 (Main and Main 10) for receiving. Receiving a live stream has not been tested because Chromium on Linux cannot send H.265, so it requires an external sender.
-
-## Known issues
-
-- A second WebXR session in the same browser failed once: the browser's VR process (`XRDeviceService`) crashed and the session showed nothing until Helium was restarted. It is not yet known whether this happens every time.
-- A VP9 WebRTC stream that follows another VP9 stream in the same page gets no pictures. AV1, H.264, and VP9 video files are not affected.
-- Patch `0007` (refresh rate changes) has not been re-tested on this build.
-
-## Installing on the Steam Frame
-
-No prebuilt archives are published yet, so for now an archive comes from building it yourself.
-
-Copy the build archive and `frame/` to the Frame and run [frame/install.sh](frame/install.sh) as the normal user, without root:
-
-```sh
-scp ~/helium-frame/builds/ID/helium-frame-arm64.tar.xz steamos@FRAME:
-scp -r frame steamos@FRAME:helium-frame-installer
-ssh steamos@FRAME helium-frame-installer/install.sh helium-frame-arm64.tar.xz
-```
-
-Everything is installed below the home directory: each build in `~/helium-frame/versions/ID`, symlinks `~/helium-frame/current` and `~/helium-frame/previous`, the launcher at `~/.local/bin/helium-frame`, a separate profile in `~/.config/helium-frame`, and an entry named "Helium" in both the Steam library and the desktop menu. Helium is not made the default browser and installs alongside any other browser.
-
-To roll back to the previous build or remove the installation:
-
-```sh
-~/.local/share/helium-frame/switch.sh --back
-~/.local/share/helium-frame/uninstall.sh
-```
-
-When a release address is configured, the installer can enable an optional daily systemd user timer that downloads and installs new signed releases. See [docs/headset.md](docs/headset.md) for launcher flags, update setup, and how Helium behaves on the Frame.
-
 ## Building
 
 Building requires an x86-64 Linux machine with `git`, rootless `podman`, and about 80 GB of free disk space. The recipe follows Helium's own build flow and container image to cross-compile arm64 as an official build with ThinLTO and Helium's PGO profile.
@@ -94,7 +95,17 @@ Once the build finishes, check and keep the archive:
 build/upkeep.sh keep ~/helium-frame/helium-frame-arm64.tar.xz
 ```
 
-See [docs/building.md](docs/building.md) for the build steps, manual Helium upgrades, and signed release creation.
+Releases are made with [build/release.sh](build/release.sh), which signs and prepares the release assets locally and does not upload them. See [docs/building.md](docs/building.md) for the build steps, manual Helium upgrades, and signed release creation.
+
+### Installing your own build
+
+Copy the archive and `frame/` to the Steam Frame and run [frame/install.sh](frame/install.sh) as the normal user:
+
+```sh
+scp ~/helium-frame/builds/ID/helium-frame-arm64.tar.xz steamos@FRAME:
+scp -r frame steamos@FRAME:helium-frame-installer
+ssh steamos@FRAME helium-frame-installer/install.sh helium-frame-arm64.tar.xz
+```
 
 ## Keeping up with Helium
 
@@ -116,6 +127,4 @@ See [docs/building.md](docs/building.md) for the build steps, manual Helium upgr
 
 ## License
 
-The installer, launcher, uninstaller, and Steam shortcut helper in `frame/` are adapted from [chromium-webxr-steam-frame](https://github.com/mmis1000/chromium-webxr-steam-frame) and stay under its BSD 3-Clause license ([frame/LICENSE](frame/LICENSE)). The patches modify Chromium and are under [Chromium's license](https://chromium.googlesource.com/chromium/src/+/main/LICENSE). Helium is by imput under its own licenses (GPL-3.0 for Helium's own parts).
-
-License of this repository's own build scripts and documentation: to be decided.
+This repository's own files (build scripts, tools, and documentation) are under the 0BSD license, see [LICENSE](LICENSE). The scripts in `frame/` adapted from [chromium-webxr-steam-frame](https://github.com/mmis1000/chromium-webxr-steam-frame) stay under its BSD 3-Clause license ([frame/LICENSE](frame/LICENSE)). The patches modify Chromium and are under [Chromium's license](https://chromium.googlesource.com/chromium/src/+/main/LICENSE). Helium is by imput under its own licenses (GPL-3.0 for Helium's own parts). The binaries are a build of Helium and Chromium and carry their licenses.
