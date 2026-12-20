@@ -1,59 +1,61 @@
 # Helium for the Steam Frame
 
-A build of the [Helium](https://helium.computer) browser for Valve's Steam
-Frame headset (SteamOS, arm64), with the patches its video chip and SteamVR
-need:
+An unofficial build of the [Helium](https://helium.computer) browser (by imput, based on ungoogled-chromium) for Valve's Steam Frame VR headset (SteamOS, arm64, Qualcomm chip with the Iris video decoder driver and Adreno 750 GPU). This project is not affiliated with imput, Google, or Valve.
 
-- video decoding on the Frame's chip (V4L2, the Iris driver), for AV1, HEVC,
-  H.264 and VP9
-- a change of the video's size without a garbled picture or a chip fault
-- WebRTC's H.264 without a frame of delay
-- a graphics process that survives SteamVR changing the screen's refresh rate
-- WebXR through SteamVR ("Enter VR" on a page)
+Helium's own arm64 Linux build decodes video in software on the Frame because it is built for VA-API while the Frame's chip speaks V4L2. This build decodes on the chip, fixes what goes wrong there, and comes with a launcher that turns on Chromium's OpenXR support so pages can enter VR through SteamVR. This repository holds the Chromium patches, the reproducible build recipe, the headset installer, and the test records.
 
-Helium itself brings uBlock Origin and ungoogled-chromium's privacy
-defaults. This repository holds the patches as a series on top of Helium's
-own, the build recipe, the installer for the headset and the nightly upkeep
-that keeps the build current. Nothing of it is published.
+## Patches
 
-## Status
+The series below is maintained on top of Helium's own patches and is not part of Chromium or Helium. Each patch lives in its own file in [patches/](patches/) with a description at the top and is listed in [patches/series](patches/series). During a build, each patch is checked and applied with `git apply` so it goes in whole or not at all and never with fuzz. Running `build/check-patches.py` reports in seconds whether the series still applies to a new Helium release.
 
-Helium 0.23.4.1 with the seven patches, built on forge and installed on the
-Frame (2026-12-19). Checked there: AV1, HEVC, H.264 and VP9 play on the
-Iris decoder with the right picture, WebRTC with AV1 and H.264 went through
-hundreds of size changes without a garbled picture, H.264 has no frame of
-delay, WebRTC offers H.265 for receiving, uBlock blocks ads from the first
-start, and "Enter VR" shows the page's picture in the headset at 72
-frames a second. Known faults: a second VR session in the same browser
-failed once (its VR process crashed), and a VP9 WebRTC stream right after
-another one in the same page gets no pictures. Not checked yet: a change of
-refresh rate, and receiving an H.265 WebRTC stream. The numbers are in `docs/verification.md`.
+Patches `0002`, `0003`, and `0004` are by mmis1000 from [chromium-webxr-steam-frame](https://github.com/mmis1000/chromium-webxr-steam-frame) (commit `2d3616973df2`). Patches `0005` through `0008` were written for this repository.
 
-## What is where
+| # | Patch | What it fixes on the Frame | Author |
+|---|---|---|---|
+| [0002](patches/0002-v4l2-stateful-set-coded-size.patch) | Pass coded size to the V4L2 input queue | Lets the Iris driver allocate input buffers instead of rejecting 0 x 0 sessions | mmis1000 |
+| [0003](patches/0003-v4l2-stateful-av1-build.patch) | Build stateful AV1 without the stateless request API | Compiles stateful AV1 (`AV01`) for Iris against Linux sysroots lacking stateless AV1 headers | mmis1000 |
+| [0004](patches/0004-v4l2-stateful-skip-empty-capture.patch) | Skip empty `CAPTURE` buffers | Stops AV1 video blinking and inflated frame counts from Iris's empty buffers | mmis1000 |
+| [0005](patches/0005-v4l2-stateful-resolution-change.patch) | Keep stateful decoder stopped across resolution changes | Stops garbled frames, stalls, and blocked writes on size changes, and fixes GPU memory growth | This repository |
+| [0006](patches/0006-v4l2-stateful-h264-low-delay.patch) | Decode low-delay H.264 without waiting for the next frame | Removes the one-frame delay on WebRTC H.264 streams | This repository |
+| [0007](patches/0007-vulkan-recreate-out-of-date-swapchain.patch) | Recreate out-of-date Vulkan swapchains | Prevents GPU process crashes and lost WebGL when refresh rate changes shrink the window | This repository |
+| [0008](patches/0008-v4l2-stateful-hevc.patch) | Decode HEVC in the stateful V4L2 decoder | Enables hardware HEVC playback instead of rejecting every buffer | This repository |
 
-| | |
-|---|---|
-| `patches/` | our series, each patch with a description. 0002 to 0004 are by mmis1000 from [chromium-webxr-steam-frame](https://github.com/mmis1000/chromium-webxr-steam-frame), 0005 to 0007 were written for this repository, 0008 (HEVC) was written here |
-| `helium-linux.version` | the Helium release the recipe builds |
-| `build/` | the build (`container/run.sh`, `build.sh`, `flags.frame.gn`), the patch check (`check-patches.py`), the upkeep (`upkeep.sh`) and the signed releases for the updater (`release.sh`) |
-| `frame/` | the installer, launcher, version switch, updater and uninstaller for the headset |
-| `tools/` | what the checks on the headset use: `cdp.py` and the test pages |
-| `docs/building.md` | how to build, and how to move to a new Helium release by hand |
-| `docs/headset.md` | how it is installed on the Frame, the launcher's flags, what Helium does differently there |
-| `docs/upkeep.md` | the nightly task: what it does and what it leaves for a person |
-| `docs/verification.md` | what was checked on the headset, with the numbers |
+**0002 — Pass coded size to the V4L2 input queue.** Chromium configured the stateful decoder's compressed input queue (`OUTPUT` in V4L2 terms) with a 0 x 0 size. The Steam Frame's Iris driver checks the session size before allocating input buffers and refused them. This patch passes the stream's coded size instead.
 
-## In short
+**0003 — Build stateful AV1 without the stateless request API.** Turning on V4L2 hardware AV1 in Chromium pulls in the stateless AV1 delegate, its request controls, and the stateless AV1 format, whose kernel definitions the Linux sysroot does not have. This patch adds the `use_v4l2_stateless_av1_decoder` build argument (defaulting to Chromium's prior behavior) so setting it to `false` omits the stateless path while keeping the stateful `AV01` path that Iris uses, and supplies the AV1 profile constants missing from older sysroot headers. It is paired with `use_v4l2_codec = true`, `use_av1_hw_decoder = true`, and `use_v4l2_stateless_av1_decoder = false` in [build/flags.frame.gn](build/flags.frame.gn).
 
-Build on an x86-64 Linux machine with podman (several hours the first time):
+**0004 — Skip empty `CAPTURE` buffers.** Iris returns empty `CAPTURE` buffers between the pictures of an AV1 stream. Chromium showed them with whatever pixels the buffer held before, making the video blink and pushing decoded and dropped frame counts too high. This patch recycles empty `CAPTURE` buffers without displaying them, while `LAST` buffer handling still runs first.
 
-```sh
-systemd-run --user --unit=helium-frame -p Nice=15 \
-  bash -c 'build/container/run.sh >> ~/helium-frame/build.log 2>&1'
-build/upkeep.sh keep ~/helium-frame/helium-frame-arm64.tar.xz
-```
+**0005 — Keep the stateful decoder stopped across resolution changes.** Outside a flush, a `CAPTURE` buffer flagged `LAST` marks the end of the old size, but Chromium took it for the end of a flush and answered with `V4L2_DEC_CMD_START`. Iris then kept decoding into the old-size `CAPTURE` buffers until Chromium allocated the new ones, producing garbled pictures, no pictures at all, or memory writes that the kernel had to block. This patch marks the resolution change as soon as its event arrives, hands out the remaining frames of the old size, starts the `CAPTURE` queue anew with the new format, and sends `START` only at the end of a flush. It also keeps a single event wait active at a time instead of queuing a new wait (about 1 KB each) on every `Decode()`, which grew the GPU process by 7.9 MB per minute at 120 frames per second.
 
-Install on the Frame, beside whatever browser is there:
+**0006 — Decode low-delay H.264 without waiting for the next frame.** The stateful decoder finds the end of an H.264 frame from the start of the next one. For WebRTC that delays every picture by one frame, and the last picture of a still scene is never shown. This patch passes the pipeline's `low_delay` hint through `VideoDecoderPipeline` to the decoder and, when set, treats each H.264 buffer as a complete frame.
+
+**0007 — Recreate out-of-date Vulkan swapchains.** On the Steam Frame, every change of the headset's refresh rate causes gamescope to reset a larger X screen to its own output size, shrinking the window. The GPU process presents to a child window that it resizes only in `VulkanSurfaceX11::Reshape()`, so a frame presented in between receives `VK_ERROR_OUT_OF_DATE_KHR` from gamescope's Vulkan layer. Chromium reported every present error as `SWAP_FAILED`, marking the context lost and ending the GPU process, which left pages without WebGL until the browser was restarted. This patch reports an out-of-date swapchain as `SWAP_NAK_RECREATE_BUFFERS` so the frame is redrawn in full, recreates the swapchain in `SkiaOutputDeviceVulkan::BeginPaint()`, and finishes cleanup before trying once more if the old swapchain still owns the window's surface (`VK_ERROR_NATIVE_WINDOW_IN_USE_KHR`).
+
+**0008 — Decode HEVC in the stateful V4L2 decoder.** The stateful decoder listed HEVC among its supported configurations, so pages were told HEVC plays and the platform decoder was selected, but the decoder then refused every HEVC buffer as an unsupported codec before any frame reached the driver. This patch hands HEVC buffers to the driver the same way VP9 and AV1 are handled. Both `FFmpegDemuxer` and the Media Source MP4 parser supply one whole frame per buffer in Annex B with parameter sets before every key frame, which matches what the Iris driver takes, and input buffer sizing, resolution changes, and output formats need no HEVC-specific handling.
+
+## What works
+
+Checked on a Steam Frame with Helium 0.23.4.1 (Chromium 159) in December 2026. Some of the earlier checks ran before `0008` was added, which changes only HEVC. Full measurements and test details are in [docs/verification.md](docs/verification.md).
+
+- **Hardware video decoding on Iris:** AV1, HEVC (requires `0008`), H.264, and VP9 at 1080p60 play on `V4L2VideoDecoder` with 0 or 1 dropped frames out of about 367 in 6 seconds, and decoded pictures match H.264 when compared.
+- **WebRTC resolution changes:** AV1 and H.264 went through 444 resolution changes across 12 runs at 30 and 60 fps with 0 garbled pictures. Earlier runs passed 79 changes each for H.264, VP9, and AV1 with 0 garbled pictures.
+- **Low-delay WebRTC H.264:** at 5 fps, median delay is 34 ms, matching VP9 (32 ms). A held-back frame would add 200 ms.
+- **WebXR:** "Enter VR" opens an `immersive-vr` session at 72 frames per second and 1728 x 1728 per eye, with the page's picture visible in the headset.
+- **Ad blocking:** uBlock Origin (bundled with Helium) blocks ads from the first start.
+- **WebRTC H.265 receive:** WebRTC advertises H.265 (Main and Main 10) for receiving. Receiving a live stream has not been tested because Chromium on Linux cannot send H.265, so it requires an external sender.
+
+## Known issues
+
+- A second WebXR session in the same browser failed once: the browser's VR process (`XRDeviceService`) crashed and the session showed nothing until Helium was restarted. It is not yet known whether this happens every time.
+- A VP9 WebRTC stream that follows another VP9 stream in the same page gets no pictures. AV1, H.264, and VP9 video files are not affected.
+- Patch `0007` (refresh rate changes) has not been re-tested on this build.
+
+## Installing on the Steam Frame
+
+No prebuilt archives are published yet, so for now an archive comes from building it yourself.
+
+Copy the build archive and `frame/` to the Frame and run [frame/install.sh](frame/install.sh) as the normal user, without root:
 
 ```sh
 scp ~/helium-frame/builds/ID/helium-frame-arm64.tar.xz steamos@FRAME:
@@ -61,21 +63,59 @@ scp -r frame steamos@FRAME:helium-frame-installer
 ssh steamos@FRAME helium-frame-installer/install.sh helium-frame-arm64.tar.xz
 ```
 
-It appears as "Helium" in the Steam library and the desktop menu, with its
-own profile in `~/.config/helium-frame`. `~/.local/share/helium-frame/switch.sh --back`
-returns to the version before. Asked in a terminal, the installer offers a
-daily timer that installs new signed releases by itself
-(`docs/headset.md`, Updates).
+Everything is installed below the home directory: each build in `~/helium-frame/versions/ID`, symlinks `~/helium-frame/current` and `~/helium-frame/previous`, the launcher at `~/.local/bin/helium-frame`, a separate profile in `~/.config/helium-frame`, and an entry named "Helium" in both the Steam library and the desktop menu. Helium is not made the default browser and installs alongside any other browser.
 
-A new Helium release is built and put on the headset by the nightly upkeep
-on forge (`docs/upkeep.md`). By hand, `build/check-patches.py RELEASE` says
-in seconds whether the series still applies.
+To roll back to the previous build or remove the installation:
+
+```sh
+~/.local/share/helium-frame/switch.sh --back
+~/.local/share/helium-frame/uninstall.sh
+```
+
+When a release address is configured, the installer can enable an optional daily systemd user timer that downloads and installs new signed releases. See [docs/headset.md](docs/headset.md) for launcher flags, update setup, and how Helium behaves on the Frame.
+
+## Building
+
+Building requires an x86-64 Linux machine with `git`, rootless `podman`, and about 80 GB of free disk space. The recipe follows Helium's own build flow and container image to cross-compile arm64 as an official build with ThinLTO and Helium's PGO profile.
+
+The first build took 3 h 37 min on 16 threads. Updating to a later Helium release on the same Chromium version compiles only what changed (a test run took about 5 minutes), while a new Chromium version requires a full build again.
+
+Run from the repository root:
+
+```sh
+mkdir -p ~/helium-frame
+systemd-run --user --unit=helium-frame -p Nice=15 \
+  bash -c 'build/container/run.sh >> ~/helium-frame/build.log 2>&1'
+```
+
+Once the build finishes, check and keep the archive:
+
+```sh
+build/upkeep.sh keep ~/helium-frame/helium-frame-arm64.tar.xz
+```
+
+See [docs/building.md](docs/building.md) for the build steps, manual Helium upgrades, and signed release creation.
+
+## Keeping up with Helium
+
+[build/upkeep.sh](build/upkeep.sh) tracks Helium's stable releases, checks that the patch series applies, builds new releases, validates the resulting archive, and keeps the two newest builds. See [docs/upkeep.md](docs/upkeep.md) for details.
+
+## What is where
+
+| Path | Contents |
+|---|---|
+| `patches/` | `series` and the seven Chromium patches (`0002` to `0008`), each with its description |
+| `helium-linux.version` | Pinned Helium release built by the recipe |
+| `build/` | Build script (`build.sh`), container runner (`container/run.sh`), GN flags (`flags.frame.gn`), Helium fetcher (`fetch-helium.sh`), patch checker (`check-patches.py`), upkeep automation (`upkeep.sh`), and signed release packager (`release.sh`) |
+| `frame/` | Headset installer (`install.sh`), launcher (`helium-frame`), Steam shortcut helper (`steam-shortcut.py`), version switcher (`switch.sh`), updater (`update.sh`), uninstaller (`uninstall.sh`), shared helpers (`common.sh`), `release-key.pub`, and `LICENSE` |
+| `tools/` | DevTools test harness (`cdp.py`) and media/WebXR test pages (`media/`) |
+| [docs/building.md](docs/building.md) | Build environment, patch application, manual release updates, and signed releases |
+| [docs/headset.md](docs/headset.md) | Headset install layout, automatic updates, version switching, launcher flags, and Helium behavior on the Frame |
+| [docs/upkeep.md](docs/upkeep.md) | Automated upkeep workflow and offline build checks |
+| [docs/verification.md](docs/verification.md) | Measurements and test records from the Steam Frame |
 
 ## License
 
-The scripts in `frame/` are adapted from chromium-webxr-steam-frame by
-saphid and stay under its BSD 3-Clause license (`frame/LICENSE`). The patches
-change Chromium and are under
-[Chromium's license](https://chromium.googlesource.com/chromium/src/+/main/LICENSE).
-Helium is by imput, under its own licenses. This project is not affiliated
-with imput, Google or Valve.
+The installer, launcher, uninstaller, and Steam shortcut helper in `frame/` are adapted from [chromium-webxr-steam-frame](https://github.com/mmis1000/chromium-webxr-steam-frame) and stay under its BSD 3-Clause license ([frame/LICENSE](frame/LICENSE)). The patches modify Chromium and are under [Chromium's license](https://chromium.googlesource.com/chromium/src/+/main/LICENSE). Helium is by imput under its own licenses (GPL-3.0 for Helium's own parts).
+
+License of this repository's own build scripts and documentation: to be decided.
