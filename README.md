@@ -6,7 +6,13 @@ Helium's own arm64 Linux build is built for VA-API and decodes video in software
 
 ## Install
 
-On the Steam Frame, open a terminal (Konsole in Desktop Mode, or over SSH) and run:
+1. On the Steam Frame, switch to Desktop Mode and download [Install-Helium-Frame.desktop](https://github.com/nyrda/helium-steam-frame/releases/latest/download/Install-Helium-Frame.desktop).
+2. Open it from your Downloads folder. If asked, choose **Launch**, then **Continue**.
+3. Choose **Install**, and answer whether Helium should look for new versions once a day.
+
+The file is a small installer (13 KB). It downloads the newest release (about 115 MB), checks it against this project's signing key, and runs the same installer as the commands below. Open it again later to update, reinstall or uninstall.
+
+Or install from a terminal (Konsole in Desktop Mode, or over SSH):
 
 ```sh
 curl -LO https://github.com/nyrda/helium-steam-frame/releases/latest/download/helium-frame-arm64.tar.xz
@@ -17,7 +23,7 @@ frame/install.sh helium-frame-arm64.tar.xz
 
 No root or `sudo` is needed. Everything goes below the home directory: each build in `~/helium-frame/versions/ID`, symlinks `~/helium-frame/current` and `~/helium-frame/previous`, the launcher at `~/.local/bin/helium-frame`, and Helium's own profile in `~/.config/helium-frame`. The installer adds an entry named "Helium" to the Steam library and the desktop menu. Helium does not become the default browser and sits beside any other browser. Steam does not need a restart. If the Steam entry does not appear, add `~/.local/bin/helium-frame` in Desktop Mode with Games > Add a Non-Steam Game.
 
-The installer asks once whether to look for new versions daily. Answering yes installs a systemd user timer that downloads new releases, checks their signature (ed25519, with the public key shipped as [frame/release-key.pub](frame/release-key.pub)) and their SHA-256, and never downgrades. While Helium is open it waits and switches at Helium's next start. Pass `--auto-update` or `--no-auto-update` to answer the question beforehand or change it later. Each release also carries `helium-frame.release` and `helium-frame.release.sig` for the updater. A manual install does not need them.
+The installer asks once whether to look for new versions daily. Answering yes installs a systemd user timer that downloads new releases, checks their signature (ed25519, with the public key shipped as [frame/release-key.pub](frame/release-key.pub)) and their SHA-256, and never downgrades. While Helium is open it waits and switches at Helium's next start. Pass `--auto-update` or `--no-auto-update` to answer the question beforehand or change it later. Each release also carries `helium-frame.release` and `helium-frame.release.sig` for the updater and the desktop installer. A manual install does not need them.
 
 To roll back to the previous build or remove the installation:
 
@@ -103,7 +109,7 @@ ssh steamos@FRAME helium-frame-installer/install.sh helium-frame-arm64.tar.xz
 |---|---|
 | `patches/` | `series` and the seven Chromium patches (`0002` to `0008`), each with its description |
 | `helium-linux.version` | Pinned Helium release built by the recipe |
-| `build/` | Build script (`build.sh`), container runner (`container/run.sh`), GN flags (`flags.frame.gn`), Helium fetcher (`fetch-helium.sh`), patch checker (`check-patches.py`), upkeep automation (`upkeep.sh`), and signed release packager (`release.sh`) |
+| `build/` | Build script (`build.sh`), container runner (`container/run.sh`), GN flags (`flags.frame.gn`), Helium fetcher (`fetch-helium.sh`), patch checker (`check-patches.py`), upkeep automation (`upkeep.sh`), signed release packager (`release.sh`), and the desktop installer it packs (`desktop-installer.py`) |
 | `frame/` | Headset installer (`install.sh`), launcher (`helium-frame`), Steam shortcut helper (`steam-shortcut.py`), version switcher (`switch.sh`), updater (`update.sh`), uninstaller (`uninstall.sh`), shared helpers (`common.sh`), `release-key.pub`, and `LICENSE` |
 | `tools/` | DevTools test harness (`cdp.py`) and media/WebXR test pages (`media/`) |
 | [docs/building.md](docs/building.md) | Build environment, patch application, manual release updates, and signed releases |

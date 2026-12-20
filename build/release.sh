@@ -16,10 +16,13 @@
 #   helium-frame-arm64.tar.xz       the build
 #   helium-frame-installer.tar.gz   frame/ of the committed recipe, with
 #                                   update.conf naming URL when given
+#   Install-Helium-Frame.desktop    with URL only: a desktop entry that
+#                                   fetches and installs the newest release
+#                                   with a click (build/desktop-installer.py)
 #
 # Publishing it is a person's step, for example with
 #   gh release create ID ~/helium-frame/release/ID/*
-# and then URL is https://github.com/OWNER/REPO/releases/latest/download.
+# and then URL is https://github.com/nyrda/helium-steam-frame/releases/latest/download.
 #
 # The private key stays in ~/.config/helium-frame-release, outside the
 # repository. Whoever has it can make builds the headsets install.
@@ -81,6 +84,31 @@ prepare() {
   cp "$build/helium-frame-arm64.tar.xz" "$out.part/"
   archive_sum=$(sha256sum "$out.part/helium-frame-arm64.tar.xz" | cut -c1-64)
   installer_sum=$(sha256sum "$out.part/helium-frame-installer.tar.gz" | cut -c1-64)
+  # Install-Helium-Frame.desktop: build/desktop-installer.py with the address
+  # and the public key, a desktop entry that installs the newest release with
+  # a click in Plasma. Only with an address to fetch from.
+  if [[ -n "$url" ]]; then
+    python3 -I - "$REPO/build/desktop-installer.py" "$out.part/Install-Helium-Frame.desktop" \
+      "$url" "$(cat "$REPO/frame/release-key.pub")" <<'PY_DESKTOP'
+import json, os, sys
+script, target, url, key = sys.argv[1:]
+with open(target, "w", encoding="ascii") as out:
+    out.write("#!/usr/bin/env xdg-open\n"
+              "[Desktop Entry]\n"
+              "Type=Application\n"
+              "Name=Install Helium for the Steam Frame\n"
+              "Comment=Installs or updates Helium for the Steam Frame\n"
+              "Icon=system-software-install\n"
+              "Exec=python3 -c \"import sys;exec(''.join(l[2:] for l in open(sys.argv[1]) "
+              "if l[:2]=='#>'))\" %k\n"
+              "Terminal=false\n")
+    out.write("#@" + json.dumps({"schema": 1, "url": url, "key": key.strip()}) + "\n")
+    with open(script, encoding="ascii") as source:
+        for line in source:
+            out.write("#>" + line.rstrip("\n") + "\n")
+os.chmod(target, 0o755)
+PY_DESKTOP
+  fi
   {
     echo "id: $id"
     echo "archive: helium-frame-arm64.tar.xz $archive_sum"

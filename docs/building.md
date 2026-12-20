@@ -113,7 +113,11 @@ install, so it stays on forge.
 
 A release folder holds the build, the installer (`frame/` of the committed
 recipe, with `update.conf` naming URL), `helium-frame.release` (the version
-id and the SHA-256 of both) and its signature. Published as the files of a
+id and the SHA-256 of both) and its signature. With an address it also holds
+`Install-Helium-Frame.desktop`, a desktop entry of 13 KB made from
+`build/desktop-installer.py` with the address and the public key. Opened on
+the Frame, it fetches the newest release the way the updater does and runs
+its installer, with zenity dialogs instead of a terminal. Published as the files of a
 GitHub release, URL is
 `https://github.com/nyrda/helium-steam-frame/releases/latest/download`.
 Publishing is a person's step:
