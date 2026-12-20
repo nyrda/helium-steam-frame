@@ -9,8 +9,8 @@ Helium's own arm64 Linux build is built for VA-API and decodes video in software
 On the Steam Frame, open a terminal (Konsole in Desktop Mode, or over SSH) and run:
 
 ```sh
-curl -LO https://github.com/OWNER/REPO/releases/latest/download/helium-frame-arm64.tar.xz
-curl -LO https://github.com/OWNER/REPO/releases/latest/download/helium-frame-installer.tar.gz
+curl -LO https://github.com/nyrda/helium-steam-frame/releases/latest/download/helium-frame-arm64.tar.xz
+curl -LO https://github.com/nyrda/helium-steam-frame/releases/latest/download/helium-frame-installer.tar.gz
 tar -xzf helium-frame-installer.tar.gz
 frame/install.sh helium-frame-arm64.tar.xz
 ```
