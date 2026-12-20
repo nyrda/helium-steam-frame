@@ -15,8 +15,8 @@ by hand the same way.
    it builds nothing and goes on with step 6.
 2. When that release failed before with the same recipe (the same commit of
    this repository), it builds nothing. The failure waits for a person (see
-   below). Step 6 still runs, for an older build that has not reached the
-   headset yet.
+   below). Steps 6 and 7 still run, for an older build that is not
+   published or has not reached the headset yet.
 3. `build/check-patches.py RELEASE` checks that `patches/series` applies to
    the files of the release's Chromium version, after Helium's own changes
    to them. A patch that does not apply ends the run.
@@ -34,7 +34,18 @@ by hand the same way.
    builds. It commits the new release to `helium-linux.version` on `main`
    when the repository has no other changes, and removes build images of
    releases no longer kept.
-6. It puts the newest kept build on the headset (`build/upkeep.sh deliver`)
+6. It publishes the newest kept build as a release of
+   [nyrda/helium-steam-frame](https://github.com/nyrda/helium-steam-frame/releases)
+   (`build/upkeep.sh publish`), unless a release of that build exists.
+   Only kept builds are published, and only checked builds are kept. It
+   pushes `main` (with the commit of the pin), prepares the signed release
+   with `build/release.sh`, and uploads it with `gh release create` as the
+   latest release, its tag on the pushed commit and its notes from
+   `build/release-notes.md`. Headsets with automatic updates pick it up
+   within a day. When the repository has changes, is not on `main`, or the
+   push or the upload fails, nothing is published and the next run tries
+   again.
+7. It puts the newest kept build on the headset (`build/upkeep.sh deliver`)
    when all of this holds:
    - the headset answers on ssh within 10 seconds
    - Helium was installed there with `frame/install.sh` (an update, never a
@@ -48,15 +59,17 @@ by hand the same way.
    the old one, and the launcher switches to it.
    `~/.local/share/helium-frame/switch.sh --back` on the headset turns the
    switch back.
-7. It writes a report to `~/helium-frame/upkeep/reports/` and links it as
+8. It writes a report to `~/helium-frame/upkeep/reports/` and links it as
    `~/helium-frame/upkeep/last-report.md`.
 
 A run never forces a patch (no fuzz, no partial apply), never skips a check
 to get a build out, never starts the browser on the headset beyond
 `helium --version`, never enters VR, never touches the Steam library and
-publishes nothing. The requests it makes to outside services are the
-release query to GitHub's API, the downloads of the Chromium and Helium
-sources and of Helium's PGO profile, and the build image's packages.
+publishes only builds that passed every check. The requests it makes to
+outside services are the release query to GitHub's API, the downloads of
+the Chromium and Helium sources and of Helium's PGO profile, the build
+image's packages, and for a new build the push to GitHub and the upload of
+the release.
 
 ## The checks of a build (no headset needed)
 
@@ -100,7 +113,8 @@ The prompt of the task points here. The session does this and nothing more:
    `while systemctl --user is-active -q helium-frame-upkeep; do sleep 60; done`,
    and wait again if that command times out.
 4. Read `~/helium-frame/upkeep/last-report.md` and report it in the thread:
-   what was built, kept, put on the headset, with the numbers in it.
+   what was built, kept, published, put on the headset, with the numbers
+   in it.
 5. On a failure (a line with FAILED), report the reason from the report and
    the log it names. Leave it there. Do not change a patch, the recipe or
    the headset to make it pass, and do not start the run again.
@@ -124,7 +138,8 @@ at the same commit. A person:
 
 ```sh
 build/upkeep.sh status     # kept builds, latest release, versions on the headset
-build/upkeep.sh deliver    # step 6 alone, under the same conditions
+build/upkeep.sh publish    # step 6 alone, publishes the newest kept build if needed
+build/upkeep.sh deliver    # step 7 alone, under the same conditions
 build/upkeep.sh keep ~/helium-frame/helium-frame-arm64.tar.xz   # after a build by hand
 ```
 

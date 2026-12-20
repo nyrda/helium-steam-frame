@@ -11,24 +11,29 @@
 #      only what changed is compiled
 #   4. checks the archive (no headset needed) and keeps it in builds/, with
 #      the one before it, removing older ones
-#   5. puts the newest kept build on the headset, as a new version beside the
+#   5. publishes the newest kept build as a GitHub release, once: pushes
+#      main, prepares the signed release (build/release.sh) and uploads it
+#   6. puts the newest kept build on the headset, as a new version beside the
 #      old one, when the headset answers, Helium is installed there and does
 #      not run
-#   6. writes a report
+#   7. writes a report
 #
 # It never forces a patch, never skips a check, never starts the browser on
 # the headset beyond `helium --version` and never enters VR. It publishes
-# nothing. A release that failed is not built again until the recipe changes.
+# only builds that passed every check. A release that failed is not built
+# again until the recipe changes.
 #
 #   build/upkeep.sh run              the whole procedure (start it niced, see docs/upkeep.md)
 #   build/upkeep.sh latest           prints the latest release of helium-linux
 #   build/upkeep.sh check ARCHIVE    the checks of step 4, for any archive
 #   build/upkeep.sh keep ARCHIVE     check it and keep it in builds/
-#   build/upkeep.sh deliver          step 5 alone
+#   build/upkeep.sh publish          step 5 alone
+#   build/upkeep.sh deliver          step 6 alone
 #   build/upkeep.sh status           what is kept, what is on the headset
 #
 #   HELIUM_FRAME_DIR      work directory (default ~/helium-frame)
 #   HELIUM_FRAME_HEADSET  ssh destination (default steamos@192.168.22.161)
+#   HELIUM_FRAME_GITHUB   repository of the releases (default nyrda/helium-steam-frame)
 set -euo pipefail
 
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -36,6 +41,8 @@ W=${HELIUM_FRAME_DIR:-$HOME/helium-frame}
 BUILDS=$W/builds
 U=$W/upkeep
 HEADSET=${HELIUM_FRAME_HEADSET:-steamos@192.168.22.161}
+GITHUB=${HELIUM_FRAME_GITHUB:-nyrda/helium-steam-frame}
+RELEASE_URL=https://github.com/$GITHUB/releases/latest/download
 ARCHIVE_NAME=helium-frame-arm64.tar.xz
 # Free space a build of a new release needs, with the tree, the build and
 # the download, in GB. The first build used about 70 (measured below).
@@ -199,6 +206,57 @@ keep() {
   done
 }
 
+# Publishes the newest kept build as a GitHub release, unless it is
+# published already. Every kept build passed the checks of keep(). The
+# recipe commit has to be public first, the release's tag points at it.
+publish() {
+  local id out
+  id=$(newest_kept)
+  [[ -n "$id" ]] || { say "Release: no kept build to publish."; return 0; }
+  if gh release view "$id" -R "$GITHUB" > /dev/null 2>&1; then
+    say "Release: $id is published."
+    return 0
+  fi
+  if [[ -n "$(git -C "$REPO" status --porcelain)" || "$(git -C "$REPO" symbolic-ref -q --short HEAD)" != main ]]; then
+    say "Release: the repository has changes or is not on main, so $id is not published. The next run tries again."
+    return 1
+  fi
+  if ! out=$(git -C "$REPO" push -q origin main 2>&1); then
+    sed 's/^/  | /' <<< "$out" | tee -a "${REPORT:-/dev/null}"
+    say "Release: pushing main to $GITHUB failed, so $id is not published. The next run tries again."
+    return 1
+  fi
+  if ! out=$("$REPO/build/release.sh" "$id" --url "$RELEASE_URL" 2>&1); then
+    sed 's/^/  | /' <<< "$out" | tee -a "${REPORT:-/dev/null}"
+    say "Release: build/release.sh failed for $id."
+    return 1
+  fi
+  local info helium chromium notes rc=0
+  info=$(cat "$BUILDS/$id/FRAME-BUILD")
+  helium=$(sed -n 's/^helium-linux: \([^ ]*\).*/\1/p' <<< "$info")
+  chromium=$(sed -n 's/^chromium: \([0-9]*\).*/\1/p' <<< "$info")
+  notes=$(mktemp)
+  sed -e "s/@HELIUM@/$helium/g" -e "s/@CHROMIUM@/$chromium/g" -e "s|@REPO@|$GITHUB|g" \
+    "$REPO/build/release-notes.md" > "$notes"
+  out=$(gh release create "$id" -R "$GITHUB" --target "$(git -C "$REPO" rev-parse HEAD)" --latest \
+    --title "Helium $helium for the Steam Frame" --notes-file "$notes" "$W/release/$id"/* 2>&1) || rc=$?
+  rm -f "$notes"
+  if (( rc )); then
+    sed 's/^/  | /' <<< "$out" | tee -a "${REPORT:-/dev/null}"
+    say "Release: uploading $id failed (exit $rc). The next run tries again."
+    gh release view "$id" -R "$GITHUB" > /dev/null 2>&1 &&
+      say "  A release $id exists now, maybe incomplete: look at it before the next run."
+    return 1
+  fi
+  say "Release: published $id, $out"
+  # The kept builds' release folders, the archive in each is a copy.
+  local old
+  for old in "$W"/release/*/; do
+    old=$(basename "$old")
+    kept | grep -qx -- "$old" || rm -rf "${W:?}/release/$old"
+  done
+}
+
 # Puts the newest kept build on the headset, if it may.
 deliver() {
   local id
@@ -271,6 +329,7 @@ run() {
 
   if ! release=$(latest); then
     say "Could not ask GitHub for the latest release of helium-linux. Nothing built."
+    publish || true
     deliver || true
     return 1
   fi
@@ -279,6 +338,7 @@ run() {
 
   if [[ -n "$newest" ]] && [[ "$(printf '%s\n%s\n' "$(release_of "$newest")" "$release" | sort -V | tail -n 1)" == "$(release_of "$newest")" ]]; then
     say "No new release. Nothing built."
+    publish || true
     deliver || true
     return 0
   fi
@@ -287,6 +347,7 @@ run() {
   if [[ -f "$marker" ]] && [[ "$(sed -n 's/^recipe: //p' "$marker")" == "$recipe" ]]; then
     say "Helium $release failed before with this recipe and waits for a person:"
     sed -n 's/^reason: /  /p' "$marker" | tee -a "$REPORT"
+    publish || true
     deliver || true
     return 1
   fi
@@ -294,6 +355,7 @@ run() {
     printf 'release: %s\nrecipe: %s\nwhen: %s\nreason: %s\n' "$release" "$recipe" "$(date -Is)" "$1" > "$marker"
     say "FAILED: $1"
     say "Left for a person. Not built again until the recipe changes (see docs/upkeep.md)."
+    publish || true
     deliver || true
     return 1
   }
@@ -345,11 +407,11 @@ run() {
   fi
 
   # The pin follows the build, as a local commit, when the repository has
-  # no other changes. Never pushed.
+  # no other changes. The release step pushes it.
   if [[ -z "$(git -C "$REPO" status --porcelain)" && "$(git -C "$REPO" symbolic-ref -q --short HEAD)" == main ]]; then
     echo "$release" > "$REPO/helium-linux.version"
     git -C "$REPO" commit -q -m "Move to Helium $release" -- helium-linux.version
-    say "Committed the pin helium-linux.version = $release ($(git -C "$REPO" rev-parse --short HEAD), not pushed)."
+    say "Committed the pin helium-linux.version = $release ($(git -C "$REPO" rev-parse --short HEAD))."
   else
     say "The repository has changes or is not on main: the pin helium-linux.version stays, set it to $release by hand."
   fi
@@ -362,8 +424,14 @@ run() {
   done
 
   say ""
+  say "## Release"
+  local published=0
+  publish || published=$?
+
+  say ""
   say "## Headset"
   deliver || return 1
+  return "$published"
 }
 
 case "${1:-}" in
@@ -371,6 +439,7 @@ case "${1:-}" in
   latest) latest ;;
   check) [[ $# -ge 2 ]] || { echo "usage: $0 check ARCHIVE [RELEASE]" >&2; exit 2; }; check "$2" "${3:-}" ;;
   keep) [[ $# -ge 2 ]] || { echo "usage: $0 keep ARCHIVE [RELEASE]" >&2; exit 2; }; keep "$2" "${3:-}" ;;
+  publish) publish ;;
   deliver) deliver ;;
   status) status ;;
   *) sed -n '2,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit 2 ;;

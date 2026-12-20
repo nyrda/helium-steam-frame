@@ -101,7 +101,7 @@ ssh steamos@FRAME helium-frame-installer/install.sh helium-frame-arm64.tar.xz
 
 ## Keeping up with Helium
 
-[build/upkeep.sh](build/upkeep.sh) tracks Helium's stable releases, checks that the patch series applies, builds new releases, validates the resulting archive, and keeps the two newest builds. See [docs/upkeep.md](docs/upkeep.md) for details.
+[build/upkeep.sh](build/upkeep.sh) tracks Helium's stable releases, checks that the patch series applies, builds new releases, validates the resulting archive, keeps the two newest builds, and publishes each checked build as a release here. See [docs/upkeep.md](docs/upkeep.md) for details.
 
 ## What is where
 
