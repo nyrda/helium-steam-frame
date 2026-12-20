@@ -205,7 +205,7 @@ deliver() {
   id=$(newest_kept)
   [[ -n "$id" ]] || { say "Headset: no kept build to put on it."; return 0; }
   if ! ssh_headset true 2>/dev/null; then
-    say "Headset: does not answer ($HEADSET). $id waits for the next run."
+    say "Headset: does not answer ($HEADSET), so whether it has $id is not known. The next run looks again."
     return 0
   fi
   if ! ssh_headset 'test -x ~/.local/bin/helium-frame && test -L ~/helium-frame/current'; then
