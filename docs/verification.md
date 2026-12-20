@@ -183,3 +183,23 @@ session in the same browser did not: see below.
   after a reload of the page, was not tried yet.
 - A change of the refresh rate during a session (0007): it changes a setting
   of the headset and was not done without asking.
+
+## Desktop installer (2026-12-20)
+
+`Install-Helium-Frame.desktop` from the release, downloaded on the Frame in
+Desktop Mode and opened from the Downloads folder by its owner. Plasma asked
+before it ran the file and marked it executable. With 0.23.4.1-20261219T0253Z
+installed, the installer offered Reinstall and ran `frame/install.sh` on the
+downloaded release:
+
+| Check | Result |
+|---|---|
+| Install log | "0.23.4.1-20261219T0253Z is installed already", Steam entry "Helium" ready |
+| Versions | current and previous unchanged |
+| `update.conf` | address set to the GitHub releases, the earlier "no" to automatic updates kept |
+| zenity | present at `/usr/bin/zenity` |
+| Temporary files | none left in `/tmp` |
+
+A first install on a Frame without Helium has not been tried. On forge, with
+a stand-in for zenity, the same file downloaded and checked the release, and
+a copy with another key refused it before the download.
