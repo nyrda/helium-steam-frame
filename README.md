@@ -1,6 +1,6 @@
 # Helium for the Steam Frame
 
-An unofficial build of the [Helium](https://helium.computer) browser (by imput, based on ungoogled-chromium) for Valve's Steam Frame VR headset, with hardware video decoding and full support for the Frame's controllers in VR. AV1, HEVC (H.265), and H.264 play on the headset's video decoder instead of the CPU (VP9 too), and pages can enter VR through SteamVR. This project is not affiliated with imput, Google, or Valve.
+An unofficial build of the [Helium](https://helium.computer) browser (by imput, based on ungoogled-chromium) for Valve's Steam Frame VR headset, with hardware video decoding and every button of the Frame's controllers in VR. AV1, HEVC (H.265), and H.264 play on the headset's video decoder instead of the CPU (VP9 too), and pages can enter VR through SteamVR. This project is not affiliated with imput, Google, or Valve.
 
 Helium's own arm64 Linux build is built for VA-API and decodes video in software on the Frame, whose Qualcomm chip (Iris video decoder driver and Adreno 750 GPU) uses V4L2. This build decodes on the chip, fixes what goes wrong there, and comes with a launcher that turns on Chromium's OpenXR support. This repository holds the Chromium patches, the reproducible build recipe, the headset installer, and the test records.
 
@@ -58,6 +58,8 @@ Checked on a Steam Frame with Helium 0.23.4.1 (Chromium 159) in December 2026. S
   | 7 | Y | D-pad up |
   | 8 | bumper | bumper |
   | 9 | menu | view |
+
+  Buttons report whether they are pressed, trigger and grip also how far. Touch and vibration are not supported.
 
 - **Ad blocking:** uBlock Origin (bundled with Helium) blocks ads from the first start.
 - **WebRTC H.265 receive:** WebRTC advertises H.265 (Main and Main 10) for receiving. Receiving a live stream has not been tested because Chromium on Linux cannot send H.265, so it requires an external sender.
