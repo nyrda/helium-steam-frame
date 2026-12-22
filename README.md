@@ -1,8 +1,10 @@
 # Helium for the Steam Frame
 
-An unofficial build of the [Helium](https://helium.computer) browser (by imput, based on ungoogled-chromium) for Valve's Steam Frame VR headset, with hardware video decoding. AV1, HEVC (H.265), and H.264 play on the headset's video decoder instead of the CPU (VP9 too), and pages can enter VR through SteamVR. This project is not affiliated with imput, Google, or Valve.
+An unofficial build of the [Helium](https://helium.computer) browser (by imput, based on ungoogled-chromium) for Valve's Steam Frame VR headset, with hardware video decoding and full support for the Frame's controllers in VR. AV1, HEVC (H.265), and H.264 play on the headset's video decoder instead of the CPU (VP9 too), and pages can enter VR through SteamVR. This project is not affiliated with imput, Google, or Valve.
 
 Helium's own arm64 Linux build is built for VA-API and decodes video in software on the Frame, whose Qualcomm chip (Iris video decoder driver and Adreno 750 GPU) uses V4L2. This build decodes on the chip, fixes what goes wrong there, and comes with a launcher that turns on Chromium's OpenXR support. This repository holds the Chromium patches, the reproducible build recipe, the headset installer, and the test records.
+
+**Every controller button works in VR.** Chromium does not know the Steam Frame controllers, so SteamVR passes them off as Oculus Touch controllers. A page then gets B, X and Y as the same button, the D-pad as two buttons, and the view button ends the VR session. This build uses the controllers' own profile, so A, B, X, Y, the four D-pad directions, both bumpers, menu and view each reach the page as a separate button.
 
 ## Install
 
@@ -42,7 +44,21 @@ Checked on a Steam Frame with Helium 0.23.4.1 (Chromium 159) in December 2026. S
 - **WebRTC resolution changes:** AV1 and H.264 went through 444 resolution changes across 12 runs at 30 and 60 fps with 0 garbled pictures. Earlier runs passed 79 changes each for AV1, H.264, and VP9 with 0 garbled pictures.
 - **Low-delay WebRTC H.264:** at 5 fps, median delay is 34 ms, matching VP9 (32 ms). A held-back frame would add 200 ms.
 - **WebXR:** "Enter VR" opens an `immersive-vr` session at 72 frames per second and 1728 x 1728 per eye, with the page's picture visible in the headset.
-- **VR controllers:** with `0009` a page gets every button of the Steam Frame controllers at an index of its own (18 of 18 pressed and checked). The input profile is `valve-steam-frame`, and the button table is at the top of the [patch](patches/0009-openxr-steam-frame-controller.patch).
+- **VR controllers:** with `0009` a page gets every button of the Steam Frame controllers at an index of its own (18 of 18 pressed and checked). `inputSource.profiles` starts with `valve-steam-frame`, and the `xr-standard` gamepad has these buttons:
+
+  | Index | Right hand | Left hand |
+  |---|---|---|
+  | 0 | trigger | trigger |
+  | 1 | grip | grip |
+  | 2 | none (placeholder) | none (placeholder) |
+  | 3 | thumbstick click | thumbstick click |
+  | 4 | A | D-pad down |
+  | 5 | B | D-pad right |
+  | 6 | X | D-pad left |
+  | 7 | Y | D-pad up |
+  | 8 | bumper | bumper |
+  | 9 | menu | view |
+
 - **Ad blocking:** uBlock Origin (bundled with Helium) blocks ads from the first start.
 - **WebRTC H.265 receive:** WebRTC advertises H.265 (Main and Main 10) for receiving. Receiving a live stream has not been tested because Chromium on Linux cannot send H.265, so it requires an external sender.
 
