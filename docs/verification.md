@@ -192,8 +192,8 @@ every button on a checklist shown in VR.
 
 Once the right grip (1) came with the stick click (3) for 0.1 s. The stick
 click had already been seen alone, so this was most likely the hand closing
-on the grip. The page knows only the index, so that a label belongs to the
-physical button rests on the wearer following the list.
+on the grip. The page knows only the index. The wearer confirmed that every
+button they pressed lit the row with its name.
 
 The page did not record the values of the sticks or where the hands point.
 SteamVR's binding has both sticks, the grip poses and the aim poses in it.
@@ -202,7 +202,6 @@ Chromium's OpenXR code has no haptics, so there was nothing to check.
 ### Not verified yet
 
 - The values of the sticks and the pointing with 0009, in a page.
-
 - A WebRTC stream in H.265: Chromium on Linux cannot send one, so it needs
   a sender from outside.
 - A second WebXR session in the same browser. Once it failed with a crash
