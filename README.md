@@ -36,12 +36,13 @@ See [docs/headset.md](docs/headset.md) for launcher flags, update details, and h
 
 ## What works
 
-Checked on a Steam Frame with Helium 0.23.4.1 (Chromium 159) in December 2026. Some of the earlier checks ran before `0008` was added, which changes only HEVC. Full measurements and test details are in [docs/verification.md](docs/verification.md).
+Checked on a Steam Frame with Helium 0.23.4.1 (Chromium 159) in December 2026. Some of the earlier checks ran before `0008` and `0009` were added, which change only HEVC and the VR controllers. Full measurements and test details are in [docs/verification.md](docs/verification.md).
 
 - **Hardware video decoding on Iris:** AV1, HEVC (requires `0008`), H.264, and VP9 at 1080p60 play on `V4L2VideoDecoder` with 0 or 1 dropped frames out of about 367 in 6 seconds, and decoded pictures match H.264 when compared.
 - **WebRTC resolution changes:** AV1 and H.264 went through 444 resolution changes across 12 runs at 30 and 60 fps with 0 garbled pictures. Earlier runs passed 79 changes each for AV1, H.264, and VP9 with 0 garbled pictures.
 - **Low-delay WebRTC H.264:** at 5 fps, median delay is 34 ms, matching VP9 (32 ms). A held-back frame would add 200 ms.
 - **WebXR:** "Enter VR" opens an `immersive-vr` session at 72 frames per second and 1728 x 1728 per eye, with the page's picture visible in the headset.
+- **VR controllers:** with `0009` a page gets every button of the Steam Frame controllers at an index of its own (18 of 18 pressed and checked). The input profile is `valve-steam-frame`, and the button table is at the top of the [patch](patches/0009-openxr-steam-frame-controller.patch).
 - **Ad blocking:** uBlock Origin (bundled with Helium) blocks ads from the first start.
 - **WebRTC H.265 receive:** WebRTC advertises H.265 (Main and Main 10) for receiving. Receiving a live stream has not been tested because Chromium on Linux cannot send H.265, so it requires an external sender.
 
@@ -55,7 +56,7 @@ Checked on a Steam Frame with Helium 0.23.4.1 (Chromium 159) in December 2026. S
 
 The series below is maintained on top of Helium's own patches and is not part of Chromium or Helium. Each patch lives in its own file in [patches/](patches/), which begins with what the patch changes and why, and is listed in [patches/series](patches/series). During a build, each patch is checked and applied with `git apply` so it goes in whole or not at all and never with fuzz. Running `build/check-patches.py` reports in seconds whether the series still applies to a new Helium release.
 
-Patches `0002`, `0003`, and `0004` are by mmis1000 from [chromium-webxr-steam-frame](https://github.com/mmis1000/chromium-webxr-steam-frame) (commit `2d3616973df2`). Patches `0005` through `0008` were written for this repository.
+Patches `0002`, `0003`, and `0004` are by mmis1000 from [chromium-webxr-steam-frame](https://github.com/mmis1000/chromium-webxr-steam-frame) (commit `2d3616973df2`). Patches `0005` through `0009` were written for this repository.
 
 | # | Patch | What it fixes on the Frame | Author |
 |---|---|---|---|
@@ -66,6 +67,7 @@ Patches `0002`, `0003`, and `0004` are by mmis1000 from [chromium-webxr-steam-fr
 | [0006](patches/0006-v4l2-stateful-h264-low-delay.patch) | Decode low-delay H.264 without waiting for the next frame | Removes the one-frame delay on WebRTC H.264 streams | This repository |
 | [0007](patches/0007-vulkan-recreate-out-of-date-swapchain.patch) | Recreate out-of-date Vulkan swapchains | Prevents GPU process crashes and lost WebGL when refresh rate changes shrink the window | This repository |
 | [0008](patches/0008-v4l2-stateful-hevc.patch) | Decode HEVC in the stateful V4L2 decoder | Enables hardware HEVC playback instead of rejecting every buffer | This repository |
+| [0009](patches/0009-openxr-steam-frame-controller.patch) | Bind the Steam Frame controllers with their own OpenXR profile | Gives VR pages every button at its own index instead of A, B, X, Y and the D-pad merged into two per hand, and menu and view no longer end the session | This repository |
 
 ## Building
 
@@ -107,7 +109,7 @@ ssh steamos@FRAME helium-frame-installer/install.sh helium-frame-arm64.tar.xz
 
 | Path | Contents |
 |---|---|
-| `patches/` | `series` and the seven Chromium patches (`0002` to `0008`), each with its description |
+| `patches/` | `series` and the eight Chromium patches (`0002` to `0009`), each with its description |
 | `helium-linux.version` | Pinned Helium release built by the recipe |
 | `build/` | Build script (`build.sh`), container runner (`container/run.sh`), GN flags (`flags.frame.gn`), Helium fetcher (`fetch-helium.sh`), patch checker (`check-patches.py`), upkeep automation (`upkeep.sh`), signed release packager (`release.sh`), and the desktop installer it packs (`desktop-installer.py`) |
 | `frame/` | Headset installer (`install.sh`), launcher (`helium-frame`), Steam shortcut helper (`steam-shortcut.py`), version switcher (`switch.sh`), updater (`update.sh`), uninstaller (`uninstall.sh`), shared helpers (`common.sh`), `release-key.pub`, and `LICENSE` |

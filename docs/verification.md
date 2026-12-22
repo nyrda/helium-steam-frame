@@ -174,7 +174,34 @@ ran beside it with its own profile:
 So entering VR works, and the picture reaches the headset. A second
 session in the same browser did not: see below.
 
+### The controllers' buttons (0009)
+
+`tools/media/buttons.html`, 2026-12-22 at 03:41, with a build of the series
+up to 0009 in an install folder and a profile of its own. The wearer pressed
+every button on a checklist shown in VR.
+
+| Check | Result |
+|---|---|
+| SteamVR's log | default binding for `frame_controller` created and loaded for Helium, no remapping from `oculus_touch` |
+| `inputSource.profiles`, both hands | `valve-steam-frame`, `generic-trigger-squeeze-thumbstick` |
+| Gamepad, both hands | `xr-standard`, 10 buttons, 4 axes, tracked pointer |
+| Buttons | 18 of 18 seen with no other index on that hand |
+| Order of the presses | A, B, X, Y as 4, 5, 6, 7 and D-pad down, right, left, up as 4, 5, 6, 7 |
+| Menu and view | arrive at index 9, the session goes on |
+| Trigger and grip | `select` and `squeeze` events on both hands |
+
+Once the right grip (1) came with the stick click (3) for 0.1 s. The stick
+click had already been seen alone, so this was most likely the hand closing
+on the grip. The page knows only the index, so that a label belongs to the
+physical button rests on the wearer following the list.
+
+The page did not record the values of the sticks or where the hands point.
+SteamVR's binding has both sticks, the grip poses and the aim poses in it.
+Chromium's OpenXR code has no haptics, so there was nothing to check.
+
 ### Not verified yet
+
+- The values of the sticks and the pointing with 0009, in a page.
 
 - A WebRTC stream in H.265: Chromium on Linux cannot send one, so it needs
   a sender from outside.
