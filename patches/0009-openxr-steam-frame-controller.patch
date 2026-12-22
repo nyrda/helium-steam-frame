@@ -1,0 +1,241 @@
+From: nyrda
+Subject: openxr: bind the Steam Frame's controllers with their own profile
+
+Chromium had no interaction profile for the Steam Frame's controllers, so
+SteamVR bound them through the Oculus Touch profile and remapped: the right
+hand's A, B, X and Y and the left hand's D-pad reached the page as two
+buttons a hand, three physical buttons on one of them, and the left view
+button ended the session as Touch's menu button.
+
+Add the profile SteamVR offers with XR_VALVE_frame_controller_interaction,
+/interaction_profiles/valve/frame_controller_valve, with the component
+paths SteamVR takes for it (shoulder for the bumper, squeeze for the grip,
+a, b, x, y and menu on the right, dpad_up, dpad_down, dpad_left,
+dpad_right and view on the left). It is suggested, and its extension
+enabled, only when the runtime offers the extension, otherwise nothing
+changes.
+
+The page sees an xr-standard gamepad with every button at a fixed index,
+pressed or not:
+
+  0 trigger, 1 grip, 2 touchpad placeholder, 3 thumbstick click,
+  4 A / D-pad down, 5 B / D-pad right, 6 X / D-pad left, 7 Y / D-pad up,
+  8 bumper, 9 menu / view (right hand / left hand)
+
+The left D-pad's buttons share indices with the right face buttons in the
+same place, as SteamVR's own mirror mappings pair them. Three new button
+types carry the third and fourth face button and the menu button, which
+goes to the page instead of ending the session (kMenu does that). The
+system button stays SteamVR's. inputSource.profiles is "valve-steam-frame",
+then "generic-trigger-squeeze-thumbstick".
+---
+diff --git a/device/vr/openxr/openxr_controller.cc b/device/vr/openxr/openxr_controller.cc
+--- a/device/vr/openxr/openxr_controller.cc
++++ b/device/vr/openxr/openxr_controller.cc
+@@ -139,6 +139,8 @@
+       return "meta-touch-plus";
+     case mojom::OpenXrInteractionProfileType::kMetaTouchPro:
+       return "meta-touch-pro";
++    case mojom::OpenXrInteractionProfileType::kValveFrame:
++      return "valve-frame";
+   }
+ }
+ 
+@@ -228,6 +230,9 @@
+   RETURN_IF_XR_FAILED(CreateActionsForButton(OpenXrButtonType::kGrasp));
+   RETURN_IF_XR_FAILED(CreateActionsForButton(OpenXrButtonType::kShoulder));
+   RETURN_IF_XR_FAILED(CreateActionsForButton(OpenXrButtonType::kMenu));
++  RETURN_IF_XR_FAILED(CreateActionsForButton(OpenXrButtonType::kButton3));
++  RETURN_IF_XR_FAILED(CreateActionsForButton(OpenXrButtonType::kButton4));
++  RETURN_IF_XR_FAILED(CreateActionsForButton(OpenXrButtonType::kButton5));
+ 
+   const std::string type_string = GetStringFromType(type_);
+   const std::string name_prefix = type_string + "_controller_";
+@@ -517,6 +522,21 @@
+     builder.SetThumbstickData(thumbstick_button_data.value());
+   }
+ 
++  // The Steam Frame's controllers: every button at a fixed index, pressed or
++  // not, so that a page can go by the index. 4 to 7 are A, B, X, Y on the
++  // right and D-pad down, right, left, up on the left, 8 the bumper, 9 menu
++  // on the right and view on the left.
++  if (interaction_profile_ == mojom::OpenXrInteractionProfileType::kValveFrame) {
++    for (OpenXrButtonType type :
++         {OpenXrButtonType::kButton1, OpenXrButtonType::kButton2,
++          OpenXrButtonType::kButton3, OpenXrButtonType::kButton4,
++          OpenXrButtonType::kShoulder, OpenXrButtonType::kButton5}) {
++      builder.AddOptionalButtonData(
++          GetButton(type).value_or(GamepadButton(false, false, 0.0)));
++    }
++    return builder.GetGamepad();
++  }
++
+   std::optional<GamepadButton> x_button = GetButton(OpenXrButtonType::kButton1);
+   if (x_button) {
+     builder.AddOptionalButtonData(x_button.value());
+@@ -670,6 +690,15 @@
+     case OpenXrButtonType::kMenu:
+       name_prefix += "menu_";
+       break;
++    case OpenXrButtonType::kButton3:
++      name_prefix += "third_button_";
++      break;
++    case OpenXrButtonType::kButton4:
++      name_prefix += "fourth_button_";
++      break;
++    case OpenXrButtonType::kButton5:
++      name_prefix += "fifth_button_";
++      break;
+   }
+ 
+   std::unordered_map<OpenXrButtonActionType, XrAction>& cur_button =
+diff --git a/device/vr/openxr/openxr_interaction_profile_paths.h b/device/vr/openxr/openxr_interaction_profile_paths.h
+--- a/device/vr/openxr/openxr_interaction_profile_paths.h
++++ b/device/vr/openxr/openxr_interaction_profile_paths.h
+@@ -31,6 +31,10 @@
+     "/interaction_profiles/meta/touch_controller_plus";
+ inline constexpr char kMetaTouchProInteractionProfilePath[] =
+     "/interaction_profiles/facebook/touch_controller_pro";
++// The Steam Frame's controllers, defined by SteamVR's
++// XR_VALVE_frame_controller_interaction (not in the Khronos headers).
++inline constexpr char kValveFrameInteractionProfilePath[] =
++    "/interaction_profiles/valve/frame_controller_valve";
+ }  // namespace device
+ 
+ #endif  // DEVICE_VR_OPENXR_OPENXR_INTERACTION_PROFILE_PATHS_H_
+diff --git a/device/vr/openxr/openxr_interaction_profiles.cc b/device/vr/openxr/openxr_interaction_profiles.cc
+--- a/device/vr/openxr/openxr_interaction_profiles.cc
++++ b/device/vr/openxr/openxr_interaction_profiles.cc
+@@ -12,6 +12,13 @@
+ 
+ using device::mojom::OpenXrInteractionProfileType;
+ 
++namespace {
++// SteamVR's extension for the Steam Frame's controllers. The Khronos headers
++// do not define it.
++constexpr char kValveFrameControllerInteractionExtensionName[] =
++    "XR_VALVE_frame_controller_interaction";
++}  // namespace
++
+ OpenXrSystemInputProfiles::OpenXrSystemInputProfiles(
+     std::string system_name,
+     std::vector<std::string> input_profiles)
+@@ -106,6 +113,10 @@
+            {{"",
+              {"valve-index", "generic-trigger-squeeze-touchpad-thumbstick"}}}},
+ 
++          // Steam Frame
++          {OpenXrInteractionProfileType::kValveFrame,
++           {{"", {"valve-steam-frame", "generic-trigger-squeeze-thumbstick"}}}},
++
+           // Vive
+           {OpenXrInteractionProfileType::kHTCVive,
+            {{"", {"htc-vive", "generic-trigger-squeeze-touchpad"}}}},
+@@ -322,6 +333,67 @@
+               kMetaTouchProInteractionProfilePath,
+               XR_FB_TOUCH_CONTROLLER_PRO_EXTENSION_NAME),
+ 
++          // Steam Frame. The buttons are the ones SteamVR's own OpenXR
++          // binding for this profile takes. The right hand's A, B, X and Y
++          // sit where the left hand's D-pad down, right, left and up are, and
++          // share their button types, as do the right menu and the left view
++          // button.
++          {OpenXrInteractionProfileType::kValveFrame,
++           kValveFrameInteractionProfilePath,
++           /*required_extension=*/kValveFrameControllerInteractionExtensionName,
++           /*common_button_maps=*/
++           {
++               {OpenXrButtonType::kTrigger,
++                {
++                    {OpenXrButtonActionType::kPress, "/input/trigger/value"},
++                    {OpenXrButtonActionType::kValue, "/input/trigger/value"},
++                }},
++               {OpenXrButtonType::kSqueeze,
++                {
++                    {OpenXrButtonActionType::kPress, "/input/squeeze/value"},
++                    {OpenXrButtonActionType::kValue, "/input/squeeze/value"},
++                }},
++               {OpenXrButtonType::kThumbstick,
++                {
++                    {OpenXrButtonActionType::kPress, "/input/thumbstick/click"},
++                }},
++               {OpenXrButtonType::kShoulder,
++                {
++                    {OpenXrButtonActionType::kPress, "/input/shoulder/click"},
++                }},
++           },
++           /*left_button_maps=*/
++           {
++               {OpenXrButtonType::kButton1,
++                {{OpenXrButtonActionType::kPress, "/input/dpad_down/click"}}},
++               {OpenXrButtonType::kButton2,
++                {{OpenXrButtonActionType::kPress, "/input/dpad_right/click"}}},
++               {OpenXrButtonType::kButton3,
++                {{OpenXrButtonActionType::kPress, "/input/dpad_left/click"}}},
++               {OpenXrButtonType::kButton4,
++                {{OpenXrButtonActionType::kPress, "/input/dpad_up/click"}}},
++               {OpenXrButtonType::kButton5,
++                {{OpenXrButtonActionType::kPress, "/input/view/click"}}},
++           },
++           /*right_button_maps=*/
++           {
++               {OpenXrButtonType::kButton1,
++                {{OpenXrButtonActionType::kPress, "/input/a/click"}}},
++               {OpenXrButtonType::kButton2,
++                {{OpenXrButtonActionType::kPress, "/input/b/click"}}},
++               {OpenXrButtonType::kButton3,
++                {{OpenXrButtonActionType::kPress, "/input/x/click"}}},
++               {OpenXrButtonType::kButton4,
++                {{OpenXrButtonActionType::kPress, "/input/y/click"}}},
++               {OpenXrButtonType::kButton5,
++                {{OpenXrButtonActionType::kPress, "/input/menu/click"}}},
++           },
++           /*axis_maps=*/
++           {
++               {OpenXrAxisType::kThumbstick, "/input/thumbstick"},
++           }},
++          // Steam Frame
++
+           // Valve Index
+           {OpenXrInteractionProfileType::kValveIndex,
+            kValveIndexInteractionProfilePath,
+diff --git a/device/vr/openxr/openxr_interaction_profiles.h b/device/vr/openxr/openxr_interaction_profiles.h
+--- a/device/vr/openxr/openxr_interaction_profiles.h
++++ b/device/vr/openxr/openxr_interaction_profiles.h
+@@ -35,7 +35,12 @@
+   kGrasp = 7,
+   kShoulder = 8,
+   kMenu = 9,
+-  kMaxValue = 9,
++  // More face buttons, for controllers with more than two on a hand, and a
++  // menu button that is exposed to the page instead of ending the session.
++  kButton3 = 10,
++  kButton4 = 11,
++  kButton5 = 12,
++  kMaxValue = 12,
+ };
+ 
+ enum class OpenXrAxisType {
+diff --git a/device/vr/openxr/test/openxr_test_helper.cc b/device/vr/openxr/test/openxr_test_helper.cc
+--- a/device/vr/openxr/test/openxr_test_helper.cc
++++ b/device/vr/openxr/test/openxr_test_helper.cc
+@@ -1789,6 +1789,9 @@
+     case device::mojom::OpenXrInteractionProfileType::kMetaTouchPro:
+       interaction_profile_ = device::kMetaTouchProInteractionProfilePath;
+       break;
++    case device::mojom::OpenXrInteractionProfileType::kValveFrame:
++      interaction_profile_ = device::kValveFrameInteractionProfilePath;
++      break;
+     case device::mojom::OpenXrInteractionProfileType::kInvalid:
+     case device::mojom::OpenXrInteractionProfileType::kMetaHandAim:
+       NOTREACHED() << "Invalid EventData interaction_profile type";
+diff --git a/device/vr/public/mojom/openxr_interaction_profile_type.mojom b/device/vr/public/mojom/openxr_interaction_profile_type.mojom
+--- a/device/vr/public/mojom/openxr_interaction_profile_type.mojom
++++ b/device/vr/public/mojom/openxr_interaction_profile_type.mojom
+@@ -26,5 +26,6 @@
+   kMetaHandAim = 10,
+   kMetaTouchPlus = 11,
+   kMetaTouchPro = 12,
++  kValveFrame = 13,
+   kInvalid,
+ };
