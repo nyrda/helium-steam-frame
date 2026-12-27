@@ -199,9 +199,26 @@ The page did not record the values of the sticks or where the hands point.
 SteamVR's binding has both sticks, the grip poses and the aim poses in it.
 Chromium's OpenXR code has no haptics, so there was nothing to check.
 
+### The click of the grips (0010)
+
+2026-12-27, with the build 0.23.4.1-20261227T0000Z (the series up to 0010)
+installed on the headset.
+
+| Check | Result |
+|---|---|
+| Paths SteamVR accepts for `frame_controller_valve` | `squeeze/click` and `squeeze/touch`. It refuses `squeeze/force` and a made-up path |
+| The click in a WebXR page, index 10 | left and right both arrive and act, confirmed by the wearer |
+| Strength without a click | index 1 reached 1.00 in two squeezes that did not click, so it cannot stand for the click |
+
+0010 does not bind `squeeze/touch`. `tools/media/buttons.html` has a row for
+the click since then, but was not pressed through again, so the record of
+every button above is the one of 0009.
+
 ### Not verified yet
 
-- The values of the sticks and the pointing with 0009, in a page.
+- All 20 buttons in one run of `tools/media/buttons.html` with 0010.
+
+- The values of the sticks and the pointing with 0009 and 0010, in a page.
 - A WebRTC stream in H.265: Chromium on Linux cannot send one, so it needs
   a sender from outside.
 - A second WebXR session in the same browser. Once it failed with a crash
