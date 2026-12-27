@@ -6,3 +6,4 @@
 0007-vulkan-recreate-out-of-date-swapchain.patch
 0008-v4l2-stateful-hevc.patch
 0009-openxr-steam-frame-controller.patch
+0010-openxr-steam-frame-grip-click.patch

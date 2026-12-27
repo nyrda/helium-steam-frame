@@ -1,0 +1,78 @@
+From: nyrda
+Subject: openxr: give the Steam Frame's grip click a button of its own
+
+A grip of the Steam Frame's controllers measures how far it is pressed and
+has a switch at the end, which can be felt and heard. SteamVR has them as
+/input/squeeze/value and /input/squeeze/click. 0009 took the value only, so
+the grip's button (index 1) is pressed from some strength on, which holding
+the controller can reach, and the switch did not reach a page.
+
+Add it as index 10 of the xr-standard gamepad on both hands. Index 1 and the
+squeeze events stay as they are.
+---
+diff --git a/device/vr/openxr/openxr_controller.cc b/device/vr/openxr/openxr_controller.cc
+--- a/device/vr/openxr/openxr_controller.cc
++++ b/device/vr/openxr/openxr_controller.cc
+@@ -233,6 +233,7 @@
+   RETURN_IF_XR_FAILED(CreateActionsForButton(OpenXrButtonType::kButton3));
+   RETURN_IF_XR_FAILED(CreateActionsForButton(OpenXrButtonType::kButton4));
+   RETURN_IF_XR_FAILED(CreateActionsForButton(OpenXrButtonType::kButton5));
++  RETURN_IF_XR_FAILED(CreateActionsForButton(OpenXrButtonType::kSqueezeClick));
+ 
+   const std::string type_string = GetStringFromType(type_);
+   const std::string name_prefix = type_string + "_controller_";
+@@ -525,12 +526,14 @@
+   // The Steam Frame's controllers: every button at a fixed index, pressed or
+   // not, so that a page can go by the index. 4 to 7 are A, B, X, Y on the
+   // right and D-pad down, right, left, up on the left, 8 the bumper, 9 menu
+-  // on the right and view on the left.
++  // on the right and view on the left, 10 the click at the end of the grip,
++  // which is a switch of its own and not a strength of index 1.
+   if (interaction_profile_ == mojom::OpenXrInteractionProfileType::kValveFrame) {
+     for (OpenXrButtonType type :
+          {OpenXrButtonType::kButton1, OpenXrButtonType::kButton2,
+           OpenXrButtonType::kButton3, OpenXrButtonType::kButton4,
+-          OpenXrButtonType::kShoulder, OpenXrButtonType::kButton5}) {
++          OpenXrButtonType::kShoulder, OpenXrButtonType::kButton5,
++          OpenXrButtonType::kSqueezeClick}) {
+       builder.AddOptionalButtonData(
+           GetButton(type).value_or(GamepadButton(false, false, 0.0)));
+     }
+@@ -699,6 +702,9 @@
+     case OpenXrButtonType::kButton5:
+       name_prefix += "fifth_button_";
+       break;
++    case OpenXrButtonType::kSqueezeClick:
++      name_prefix += "squeeze_click_";
++      break;
+   }
+ 
+   std::unordered_map<OpenXrButtonActionType, XrAction>& cur_button =
+diff --git a/device/vr/openxr/openxr_interaction_profiles.cc b/device/vr/openxr/openxr_interaction_profiles.cc
+--- a/device/vr/openxr/openxr_interaction_profiles.cc
++++ b/device/vr/openxr/openxr_interaction_profiles.cc
+@@ -361,6 +361,10 @@
+                 {
+                     {OpenXrButtonActionType::kPress, "/input/shoulder/click"},
+                 }},
++               {OpenXrButtonType::kSqueezeClick,
++                {
++                    {OpenXrButtonActionType::kPress, "/input/squeeze/click"},
++                }},
+            },
+            /*left_button_maps=*/
+            {
+diff --git a/device/vr/openxr/openxr_interaction_profiles.h b/device/vr/openxr/openxr_interaction_profiles.h
+--- a/device/vr/openxr/openxr_interaction_profiles.h
++++ b/device/vr/openxr/openxr_interaction_profiles.h
+@@ -40,7 +40,9 @@
+   kButton3 = 10,
+   kButton4 = 11,
+   kButton5 = 12,
+-  kMaxValue = 12,
++  // The switch at the end of a grip that also measures how far it is pressed.
++  kSqueezeClick = 13,
++  kMaxValue = 13,
+ };
+ 
+ enum class OpenXrAxisType {

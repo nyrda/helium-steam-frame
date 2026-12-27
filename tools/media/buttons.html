@@ -8,14 +8,17 @@
 // checklist of the Steam Frame's buttons in front of the wearer, one row per
 // gamepad index, a column per hand. A cell turns green when its button was
 // pressed with no other index, red when another index was pressed with it.
+// The grip (1) and its click (10) are one button with two ends: pressed
+// together they are both green. `grips` has how far each grip was held as its
+// click came and went, and the furthest it was held without one.
 // The session ends when every button was seen, two seconds later, or after
 // SECONDS, and resolves to what it saw: the profiles and the size of each
 // hand's gamepad, every change of the pressed indices, the select and
 // squeeze events, and whether the session ended before the page ended it.
 const NAMES = {
-  right: ['trigger', 'grip', null, 'stick click', 'A', 'B', 'X', 'Y', 'bumper', 'menu'],
+  right: ['trigger', 'grip', null, 'stick click', 'A', 'B', 'X', 'Y', 'bumper', 'menu', 'grip click'],
   left: ['trigger', 'grip', null, 'stick click', 'D-pad down', 'D-pad right', 'D-pad left',
-         'D-pad up', 'bumper', 'view'],
+         'D-pad up', 'bumper', 'view', 'grip click'],
 };
 
 const VS = `#version 300 es
@@ -38,12 +41,12 @@ function drawChecklist(ctx, seen) {
     const x = 20 + col * 500;
     ctx.fillStyle = '#ccc'; ctx.fillText(hand === 'left' ? 'Left hand' : 'Right hand', x, 76);
     NAMES[hand].forEach((name, i) => {
-      const y = 92 + i * 41;
+      const y = 90 + i * 38;
       const s = seen[hand][i];
       ctx.fillStyle = name === null ? '#303030' : s === 'alone' ? '#2e7d32' : s === 'mixed' ? '#c62828' : '#424242';
-      ctx.fillRect(x, y, 470, 36);
+      ctx.fillRect(x, y, 470, 34);
       ctx.fillStyle = '#fff';
-      ctx.fillText(`${i}  ${name ?? '(no button)'}`, x + 12, y + 27);
+      ctx.fillText(`${i}  ${name ?? '(no button)'}`, x + 12, y + 25);
     });
   });
 }
@@ -69,8 +72,8 @@ window.buttons = async (seconds = 180) => {
   const panel = new OffscreenCanvas(1024, 512);
   const ctx = panel.getContext('2d');
 
-  const seen = {left: Array(10).fill(null), right: Array(10).fill(null)};
-  const result = {sources: {}, changes: [], events: [], endedEarly: false, allSeen: false};
+  const seen = {left: Array(11).fill(null), right: Array(11).fill(null)};
+  const result = {sources: {}, changes: [], events: [], grips: {left: {unclicked: 0, clicks: []}, right: {unclicked: 0, clicks: []}}, endedEarly: false, allSeen: false};
   const last = {left: '', right: ''};
   let dirty = true, ending = false, allAt = 0;
   const t0 = performance.now();
@@ -95,11 +98,16 @@ window.buttons = async (seconds = 180) => {
                               targetRayMode: source.targetRayMode};
       const pressed = gp.buttons.map((b, i) => b.pressed ? i : -1).filter(i => i >= 0);
       const key = pressed.join(',');
+      const grip = result.grips[hand], held = gp.buttons[1]?.value ?? 0, clicked = gp.buttons[10]?.pressed === true;
+      if (clicked !== (grip.now ?? false)) grip.clicks.push({t: ms(), on: clicked, held: +held.toFixed(2)});
+      if (!clicked && !(grip.now ?? false)) grip.unclicked = Math.max(grip.unclicked, +held.toFixed(2));
+      grip.now = clicked;
       if (key !== last[hand]) {
         last[hand] = key;
         result.changes.push({t: ms(), hand, pressed});
         for (const i of pressed) {
-          if (i < 10 && seen[hand][i] !== 'alone') seen[hand][i] = pressed.length === 1 ? 'alone' : 'mixed';
+          const others = pressed.filter(j => j !== i && !(i % 9 === 1 && j % 9 === 1));
+          if (i < 11 && seen[hand][i] !== 'alone') seen[hand][i] = others.length === 0 ? 'alone' : 'mixed';
         }
         dirty = true;
       }
